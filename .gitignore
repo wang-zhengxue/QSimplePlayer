@@ -1,0 +1,5 @@
+# Qt Creator
+.qtcreator/*.user
+build/
+clip/uac/HushanVSC*
+other/
