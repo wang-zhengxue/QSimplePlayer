@@ -1,0 +1,18 @@
+{
+    "qt-qml.qmlls.additionalImportPaths": [
+        "D:\\Qt\\6.8.3\\mingw_64\\qml"
+    ],
+    "qt-qml.qmlls.customDocsPath": "D:\\Qt\\Docs\\Qt-6.8.3",
+    "qt-qml.qmlls.customExePath": "D:\\Qt\\6.8.3\\mingw_64\\bin\\qmlls.exe",
+    "cmake.configureSettings": {
+        "CMAKE_PREFIX_PATH": "D:/Qt/6.8.3/mingw_64"
+    },
+    "cmake.cmakePath": "D:/Qt/Tools/CMake_64/bin/cmake.exe",
+    "cmake.generator": "Ninja",
+    "cmake.environment": {
+        "PATH": "D:/Qt/Tools/mingw1310_64/bin;D:/Qt/Tools/Ninja;${env:PATH}"
+    },
+    "cmake.configureArgs": [
+        "-DCMAKE_PREFIX_PATH=D:/Qt/6.8.3/mingw_64"
+    ]
+}

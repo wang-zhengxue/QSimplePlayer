@@ -16,7 +16,8 @@ qt_add_executable(appQSimplePlayer
 qt_add_qml_module(appQSimplePlayer
     URI QSimplePlayer
     QML_FILES
-        Main.qml
+        qml/Main.qml
+        qml/pages/PlayerPage.qml
 )
 
 # Qt for iOS sets MACOSX_BUNDLE_GUI_IDENTIFIER automatically since Qt 6.1.

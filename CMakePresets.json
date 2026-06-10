@@ -1,0 +1,26 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0 
+  },
+  "configurePresets": [
+    {
+      "name": "Desktop_Qt_6_8_3_MinGW_64_bit-Debug",
+      "displayName": "Desktop Qt 6.8.3 MinGW 64-bit Debug",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/Desktop_Qt_6_8_3_MinGW_64_bit-Debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_PREFIX_PATH": "D:/Qt/6.8.3/mingw_64"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "Desktop_Qt_6_8_3_MinGW_64_bit-Debug",
+      "configurePreset": "Desktop_Qt_6_8_3_MinGW_64_bit-Debug"
+    }
+  ]
+}
