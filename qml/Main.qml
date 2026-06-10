@@ -10,5 +10,6 @@ ApplicationWindow {
 
     PlayerPage {
         anchors.fill: parent
+        playerController: playerController
     }
 }

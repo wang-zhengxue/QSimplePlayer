@@ -38,6 +38,38 @@ Item {
         return qsTr("已暂停")
     }
 
+    function syncFromController() {
+        if (!playerController) {
+            return
+        }
+
+        mediaTitle = playerController.mediaTitle || ""
+        mediaSubtitle = playerController.mediaSubtitle || ""
+        mediaSource = playerController.mediaSource ? playerController.mediaSource.toString() : ""
+        playing = playerController.playing || false
+        muted = playerController.muted || false
+        volume = typeof playerController.volume === "number" ? playerController.volume : 0.8
+        playbackSpeed = typeof playerController.playbackSpeed === "number" ? playerController.playbackSpeed : 1.0
+        positionMs = typeof playerController.positionMs === "number" ? playerController.positionMs : 0
+        durationMs = typeof playerController.durationMs === "number" ? playerController.durationMs : 0
+    }
+
+    onPlayerControllerChanged: syncFromController()
+
+    Connections {
+        target: root.playerController
+
+        function onMediaTitleChanged() { root.syncFromController() }
+        function onMediaSubtitleChanged() { root.syncFromController() }
+        function onMediaSourceChanged() { root.syncFromController() }
+        function onPlayingChanged() { root.syncFromController() }
+        function onMutedChanged() { root.syncFromController() }
+        function onVolumeChanged() { root.syncFromController() }
+        function onPlaybackSpeedChanged() { root.syncFromController() }
+        function onPositionMsChanged() { root.syncFromController() }
+        function onDurationMsChanged() { root.syncFromController() }
+    }
+
     ListModel {
         id: playlistModel
 
@@ -108,19 +140,15 @@ Item {
         if (playing) {
             pauseRequested()
             callController("pause")
-            playing = false
         } else {
             playRequested()
             callController("play")
-            playing = true
         }
     }
 
     function stopPlayback() {
         stopRequested()
         callController("stop")
-        playing = false
-        positionMs = 0
     }
 
     function applySeek(ms) {
@@ -132,7 +160,6 @@ Item {
 
     function applyVolume(value) {
         const clamped = Math.max(0, Math.min(1, value))
-        volume = clamped
         volumeRequested(clamped)
         callController("setVolume", clamped)
     }
@@ -148,6 +175,13 @@ Item {
         durationMs = item.durationMs
         positionMs = 0
         playing = false
+
+        if (playerController) {
+            playerController.openFile(Qt.resolvedUrl(item.source))
+            playerController.setPlaybackSpeed(playbackSpeed)
+            playerController.setVolume(volume)
+            playerController.setMuted(muted)
+        }
     }
 
     Rectangle {
