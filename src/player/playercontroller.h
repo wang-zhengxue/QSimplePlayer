@@ -30,7 +30,7 @@ public:
     qint64 durationMs() const;
 
     Q_INVOKABLE void openFile();
-    Q_INVOKABLE void openFile(const QUrl &url);
+    Q_INVOKABLE void openFileUrl(const QUrl &url);
     Q_INVOKABLE void play();
     Q_INVOKABLE void pause();
     Q_INVOKABLE void stop();

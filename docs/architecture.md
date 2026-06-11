@@ -379,5 +379,3 @@ target_link_libraries(appQSimplePlayer PRIVATE
 6. 实现视频解码和画面显示。
 7. 加 seek、进度条、音量、播放列表。
 8. 最后优化音视频同步和性能。
-
-另外我注意到当前 `README.md` 显示为乱码，应该是编码不一致导致的。建议后面顺手统一成 UTF-8。

@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git -C d:/Qt_Projects/QSimplePlayer log --oneline --format=\"%h %ad %s\" --date=short)"
+    ]
+  }
+}

@@ -1,13 +1,37 @@
-#include <QGuiApplication>
+#include <QApplication>
+#include <QDebug>
+#include <QFileDialog>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QStandardPaths>
 
 #include "src/player/playercontroller.h"
 
 int main(int argc, char *argv[])
 {
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
     PlayerController playerController;
+
+    QObject::connect(&playerController, &PlayerController::fileOpenRequested, &app, [&playerController]() {
+        qDebug() << "[QSimplePlayer] open file requested from UI";
+
+        const QString initialDirectory =
+            QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
+        const QString selectedFile = QFileDialog::getOpenFileName(
+            nullptr,
+            QStringLiteral("Open Media File"),
+            initialDirectory,
+            QStringLiteral("Media Files (*.mp4 *.mkv *.avi *.mov *.mp3 *.wav *.flac);;All Files (*.*)"));
+
+        if (selectedFile.isEmpty()) {
+            qDebug() << "[QSimplePlayer] open file canceled";
+            return;
+        }
+
+        const QUrl selectedUrl = QUrl::fromLocalFile(selectedFile);
+        qDebug() << "[QSimplePlayer] selected media file:" << selectedUrl.toString();
+        playerController.openFileUrl(selectedUrl);
+    });
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("playerController", &playerController);

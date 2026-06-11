@@ -7,7 +7,7 @@ Item {
 
     property var playerController: null
 
-    property string mediaTitle: ""
+    property string mediaTitle: "" 
     property string mediaSubtitle: ""
     property string mediaSource: ""
     property bool playing: false
@@ -153,7 +153,7 @@ Item {
         playing = false
 
         if (playerController) {
-            playerController.openFile(Qt.resolvedUrl(item.source))
+            playerController.openFileUrl(Qt.resolvedUrl(item.source))
             playerController.setPlaybackSpeed(playbackSpeed)
             playerController.setVolume(volume)
             playerController.setMuted(muted)
@@ -195,6 +195,7 @@ Item {
 
         property alias source: icon.source
         property bool active: false
+        property bool emphasized: false
 
         implicitWidth: 44
         implicitHeight: 44
@@ -209,10 +210,12 @@ Item {
 
         background: Rectangle {
             radius: width / 2
-            color: control.down ? Qt.rgba(0.255, 0.804, 0.322, 0.24)
-                                : control.hovered || control.active ? Qt.rgba(1, 1, 1, 0.09) : "transparent"
-            border.width: control.active ? 1 : 0
-            border.color: root.highlightColor
+            color: control.down ? Qt.rgba(0.255, 0.804, 0.322, 0.32)
+                                : control.hovered ? (control.emphasized ? Qt.rgba(0.255, 0.804, 0.322, 0.28) : Qt.rgba(1, 1, 1, 0.16))
+                                : control.emphasized ? Qt.rgba(1, 1, 1, 0.12)
+                                : control.active ? Qt.rgba(1, 1, 1, 0.09) : "transparent"
+            border.width: control.emphasized || control.active ? 1 : 0
+            border.color: control.hovered || control.down ? root.highlightColor : Qt.rgba(1, 1, 1, 0.25)
         }
     }
 
@@ -273,6 +276,7 @@ Item {
 
             ControlButton {
                 source: root.iconBase + "Add_file.svg"
+                emphasized: true
                 onClicked: {
                     root.openFileRequested()
                     root.callController("openFile")
@@ -541,6 +545,7 @@ Item {
 
                     ControlButton {
                         source: root.iconBase + "Previous_Icon.svg"
+                        emphasized: true
                         onClicked: root.activateRelativePlaylist(-1)
                     }
 
@@ -559,6 +564,7 @@ Item {
 
                     ControlButton {
                         source: root.iconBase + "Next_Icon.svg"
+                        emphasized: true
                         onClicked: root.activateRelativePlaylist(1)
                     }
                 }
@@ -576,6 +582,7 @@ Item {
                         implicitHeight: 36
                         source: root.iconBase + "Mute_Icon.svg"
                         active: root.muted
+                        emphasized: true
                         onClicked: root.applyMuted(!root.muted)
                     }
 

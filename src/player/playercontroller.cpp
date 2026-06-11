@@ -67,7 +67,7 @@ void PlayerController::openFile()
     emit fileOpenRequested();
 }
 
-void PlayerController::openFile(const QUrl &url)
+void PlayerController::openFileUrl(const QUrl &url)
 {
     if (!url.isValid() || url.isEmpty()) {
         return;

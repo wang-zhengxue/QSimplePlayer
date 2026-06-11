@@ -1,11 +1,20 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(QSimplePlayer VERSION 0.1 LANGUAGES CXX)
+project(QSimplePlayer VERSION 0.1.1 LANGUAGES CXX)
+
+# 生成版本头文件
+configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/common/version.h.in
+    ${CMAKE_CURRENT_BINARY_DIR}/src/common/version.h
+    @ONLY
+)
+
+
 
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(QT_QML_GENERATE_QMLLS_INI ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Quick)
+find_package(Qt6 REQUIRED COMPONENTS Quick Widgets)
 
 qt_standard_project_setup(REQUIRES 6.8)
 
@@ -42,8 +51,11 @@ set_target_properties(appQSimplePlayer PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
 
+# 让编译器能找到生成的头文件
+target_include_directories(appQSimplePlayer PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/src/common)
+
 target_link_libraries(appQSimplePlayer
-    PRIVATE Qt6::Quick
+    PRIVATE Qt6::Quick Qt6::Widgets
 )
 
 install(TARGETS appQSimplePlayer
