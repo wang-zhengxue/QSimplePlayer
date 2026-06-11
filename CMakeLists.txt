@@ -19,6 +19,16 @@ qt_add_qml_module(appQSimplePlayer
     QML_FILES
         qml/Main.qml
         qml/pages/PlayerPage.qml
+    RESOURCES
+        qml/assets/media-controls/Add_file.svg
+        qml/assets/media-controls/Mute_Icon.svg
+        qml/assets/media-controls/Next_Icon.svg
+        qml/assets/media-controls/Play_Icon.svg
+        qml/assets/media-controls/Playlist_Icon.svg
+        qml/assets/media-controls/Previous_Icon.svg
+        qml/assets/media-controls/Rate_Icon.svg
+        qml/assets/media-controls/Stop_Icon.svg
+        qml/assets/media-controls/Volume_Icon.svg
 )
 
 # Qt for iOS sets MACOSX_BUNDLE_GUI_IDENTIFIER automatically since Qt 6.1.

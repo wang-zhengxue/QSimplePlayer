@@ -27,7 +27,14 @@ Item {
     signal muteRequested(bool muted)
     signal playlistActivated(int index)
 
-    readonly property bool compactLayout: width < 920
+    readonly property bool compactLayout: width < 820
+    readonly property color mainColor: "#09102B"
+    readonly property color secondaryColor: "#FFFFFF"
+    readonly property color dimColor: "#AAB4C8"
+    readonly property color highlightColor: "#41CD52"
+    readonly property string iconBase: "../assets/media-controls/"
+    readonly property string displayTitle: mediaTitle === "" ? qsTr("QSimplePlayer") : mediaTitle
+    readonly property string displaySubtitle: mediaSubtitle === "" ? qsTr("打开媒体文件开始播放") : mediaSubtitle
     readonly property string stateLabel: {
         if (mediaSource === "") {
             return qsTr("等待打开")
@@ -54,47 +61,6 @@ Item {
         durationMs = typeof playerController.durationMs === "number" ? playerController.durationMs : 0
     }
 
-    onPlayerControllerChanged: syncFromController()
-
-    Connections {
-        target: root.playerController
-
-        function onMediaTitleChanged() { root.syncFromController() }
-        function onMediaSubtitleChanged() { root.syncFromController() }
-        function onMediaSourceChanged() { root.syncFromController() }
-        function onPlayingChanged() { root.syncFromController() }
-        function onMutedChanged() { root.syncFromController() }
-        function onVolumeChanged() { root.syncFromController() }
-        function onPlaybackSpeedChanged() { root.syncFromController() }
-        function onPositionMsChanged() { root.syncFromController() }
-        function onDurationMsChanged() { root.syncFromController() }
-    }
-
-    ListModel {
-        id: playlistModel
-
-        ListElement {
-            title: "Sample Clip 01"
-            source: "/media/sample-01.mp4"
-            durationMs: 198000
-        }
-        ListElement {
-            title: "Sample Clip 02"
-            source: "/media/sample-02.mp4"
-            durationMs: 246000
-        }
-        ListElement {
-            title: "Sample Clip 03"
-            source: "/media/sample-03.mp4"
-            durationMs: 133000
-        }
-        ListElement {
-            title: "Sample Clip 04"
-            source: "/media/sample-04.mp4"
-            durationMs: 301000
-        }
-    }
-
     function callController(methodName, argument) {
         if (!playerController) {
             return false
@@ -115,21 +81,14 @@ Item {
 
     function formatTime(milliseconds) {
         if (milliseconds <= 0 || isNaN(milliseconds)) {
-            return "00:00"
+            return "00:00:00"
         }
 
         const totalSeconds = Math.floor(milliseconds / 1000)
         const hours = Math.floor(totalSeconds / 3600)
         const minutes = Math.floor((totalSeconds % 3600) / 60)
         const seconds = totalSeconds % 60
-
-        const paddedMinutes = hours > 0 ? String(minutes).padStart(2, "0") : String(minutes)
-        const paddedSeconds = String(seconds).padStart(2, "0")
-
-        if (hours > 0) {
-            return `${hours}:${paddedMinutes}:${paddedSeconds}`
-        }
-        return `${paddedMinutes}:${paddedSeconds}`
+        return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
     }
 
     function progressValue() {
@@ -160,11 +119,28 @@ Item {
 
     function applyVolume(value) {
         const clamped = Math.max(0, Math.min(1, value))
+        volume = clamped
         volumeRequested(clamped)
         callController("setVolume", clamped)
     }
 
+    function applyMuted(value) {
+        muted = value
+        muteRequested(value)
+        callController("setMuted", value)
+    }
+
+    function applyPlaybackSpeed(value) {
+        const clamped = Math.max(0.5, Math.min(2.5, value))
+        playbackSpeed = clamped
+        callController("setPlaybackSpeed", clamped)
+    }
+
     function activatePlaylistIndex(index) {
+        if (index < 0 || index >= playlistModel.count) {
+            return
+        }
+
         selectedPlaylistIndex = index
         playlistActivated(index)
 
@@ -184,393 +160,296 @@ Item {
         }
     }
 
-    Rectangle {
-        anchors.fill: parent
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: "#08111d" }
-            GradientStop { position: 0.55; color: "#101826" }
-            GradientStop { position: 1.0; color: "#151b28" }
+    function activateRelativePlaylist(offset) {
+        const nextIndex = selectedPlaylistIndex < 0 ? 0 : (selectedPlaylistIndex + offset + playlistModel.count) % playlistModel.count
+        activatePlaylistIndex(nextIndex)
+    }
+
+    onPlayerControllerChanged: syncFromController()
+
+    Connections {
+        target: root.playerController
+
+        function onMediaTitleChanged() { root.syncFromController() }
+        function onMediaSubtitleChanged() { root.syncFromController() }
+        function onMediaSourceChanged() { root.syncFromController() }
+        function onPlayingChanged() { root.syncFromController() }
+        function onMutedChanged() { root.syncFromController() }
+        function onVolumeChanged() { root.syncFromController() }
+        function onPlaybackSpeedChanged() { root.syncFromController() }
+        function onPositionMsChanged() { root.syncFromController() }
+        function onDurationMsChanged() { root.syncFromController() }
+    }
+
+    ListModel {
+        id: playlistModel
+
+        ListElement { title: "Sample Clip 01"; source: "/media/sample-01.mp4"; durationMs: 198000 }
+        ListElement { title: "Sample Clip 02"; source: "/media/sample-02.mp4"; durationMs: 246000 }
+        ListElement { title: "Sample Clip 03"; source: "/media/sample-03.mp4"; durationMs: 133000 }
+        ListElement { title: "Sample Clip 04"; source: "/media/sample-04.mp4"; durationMs: 301000 }
+    }
+
+    component ControlButton: Button {
+        id: control
+
+        property alias source: icon.source
+        property bool active: false
+
+        implicitWidth: 44
+        implicitHeight: 44
+        flat: true
+        padding: 9
+
+        contentItem: Image {
+            id: icon
+            fillMode: Image.PreserveAspectFit
+            opacity: control.enabled ? 1.0 : 0.35
+        }
+
+        background: Rectangle {
+            radius: width / 2
+            color: control.down ? Qt.rgba(0.255, 0.804, 0.322, 0.24)
+                                : control.hovered || control.active ? Qt.rgba(1, 1, 1, 0.09) : "transparent"
+            border.width: control.active ? 1 : 0
+            border.color: root.highlightColor
+        }
+    }
+
+    component MediaSlider: Slider {
+        id: slider
+
+        property color railColor: root.highlightColor
+        property real railOpacity: 0.2
+
+        implicitHeight: 28
+
+        background: Rectangle {
+            x: slider.leftPadding
+            y: slider.topPadding + slider.availableHeight / 2 - height / 2
+            width: slider.availableWidth
+            height: 8
+            radius: 10
+            color: slider.railColor
+            opacity: slider.railOpacity
+            border.color: slider.railColor
+            border.width: 1
+        }
+
+        Rectangle {
+            x: slider.leftPadding
+            y: slider.topPadding + slider.availableHeight / 2 - height / 2
+            width: slider.visualPosition * slider.availableWidth
+            height: 8
+            radius: 10
+            color: slider.railColor
+        }
+
+        handle: Rectangle {
+            x: slider.leftPadding + slider.visualPosition * (slider.availableWidth - width)
+            y: slider.topPadding + slider.availableHeight / 2 - height / 2
+            implicitWidth: 10
+            implicitHeight: 10
+            radius: 5
+            color: slider.pressed ? root.secondaryColor : "transparent"
+            border.width: slider.hovered || slider.pressed ? 1 : 0
+            border.color: root.secondaryColor
         }
     }
 
     Rectangle {
-        x: -120
-        y: -80
-        width: 340
-        height: 340
-        radius: 170
-        color: "#2b6cb0"
-        opacity: 0.12
-    }
-
-    Rectangle {
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: -80
-        width: 280
-        height: 280
-        radius: 140
-        color: "#38bdf8"
-        opacity: 0.08
-    }
-
-    Loader {
         anchors.fill: parent
-        anchors.margins: 20
-        sourceComponent: root.compactLayout ? stackedLayout : desktopLayout
+        color: root.mainColor
     }
 
-    Component {
-        id: desktopLayout
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: root.compactLayout ? 12 : 18
+        spacing: root.compactLayout ? 10 : 12
 
-        Item {
-            anchors.fill: parent
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+
+            ControlButton {
+                source: root.iconBase + "Add_file.svg"
+                onClicked: {
+                    root.openFileRequested()
+                    root.callController("openFile")
+                }
+            }
 
             ColumnLayout {
-                anchors.fill: parent
-                spacing: 14
+                Layout.fillWidth: true
+                spacing: 2
 
-                Pane {
+                Label {
                     Layout.fillWidth: true
-                    padding: 16
-                    background: Rectangle {
-                        radius: 20
-                        color: "#131b29"
-                        border.color: "#2b3648"
+                    text: root.displayTitle
+                    color: root.secondaryColor
+                    font.pixelSize: root.compactLayout ? 18 : 22
+                    font.bold: true
+                    elide: Text.ElideRight
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    text: root.displaySubtitle
+                    color: root.dimColor
+                    font.pixelSize: 12
+                    elide: Text.ElideMiddle
+                }
+            }
+
+            Label {
+                text: root.stateLabel
+                visible: !root.compactLayout
+                color: root.highlightColor
+                font.bold: true
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: root.compactLayout ? 0 : 14
+
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredWidth: 1
+
+                Rectangle {
+                    anchors.fill: parent
+                    color: "#050817"
+                    border.width: 1
+                    border.color: Qt.rgba(1, 1, 1, 0.08)
+                }
+
+                Column {
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width - 48, 560)
+                    spacing: 14
+
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 86
+                        height: 86
+                        radius: 43
+                        color: Qt.rgba(0.255, 0.804, 0.322, root.playing ? 0.16 : 0.08)
+                        border.color: root.highlightColor
                         border.width: 1
+
+                        Image {
+                            anchors.centerIn: parent
+                            width: 34
+                            height: 34
+                            source: root.playing ? root.iconBase + "Stop_Icon.svg" : root.iconBase + "Play_Icon.svg"
+                            fillMode: Image.PreserveAspectFit
+                        }
                     }
 
+                    Label {
+                        width: parent.width
+                        text: root.mediaSource === "" ? qsTr("视频预览区") : root.mediaSource
+                        color: root.secondaryColor
+                        font.pixelSize: 16
+                        font.bold: root.mediaSource === ""
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideMiddle
+                    }
+
+                    Label {
+                        width: parent.width
+                        text: root.mediaSource === "" ? qsTr("界面控制风格已迁移为 Qt 官方多媒体播放器示例样式") : root.stateLabel
+                        color: root.dimColor
+                        font.pixelSize: 12
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
+
+            Pane {
+                visible: !root.compactLayout
+                Layout.preferredWidth: 300
+                Layout.fillHeight: true
+                padding: 0
+                background: Rectangle {
+                    color: Qt.rgba(1, 1, 1, 0.035)
+                    border.color: Qt.rgba(1, 1, 1, 0.08)
+                    border.width: 1
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 16
+                    spacing: 12
+
                     RowLayout {
-                        anchors.fill: parent
-                        spacing: 14
+                        Layout.fillWidth: true
 
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 4
-
-                            Text {
-                                text: root.mediaTitle
-                                color: "#f5f7fb"
-                                font.pixelSize: 22
-                                font.bold: true
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                            }
-
-                            Text {
-                                text: root.mediaSubtitle
-                                color: "#98a6be"
-                                font.pixelSize: 12
-                                wrapMode: Text.WordWrap
-                                Layout.fillWidth: true
-                            }
+                        Image {
+                            source: root.iconBase + "Playlist_Icon.svg"
+                            Layout.preferredWidth: 24
+                            Layout.preferredHeight: 24
                         }
 
                         Label {
-                            text: root.stateLabel
-                            color: "#dce8ff"
-                            padding: 8
-                            background: Rectangle {
-                                radius: 999
-                                color: root.playing ? "#0f766e" : "#334155"
-                            }
+                            text: qsTr("播放列表")
+                            color: root.secondaryColor
+                            font.pixelSize: 16
+                            font.bold: true
                         }
 
-                        Button {
-                            text: qsTr("打开文件")
-                            onClicked: {
-                                root.openFileRequested()
-                                root.callController("openFile")
-                            }
-                        }
+                        Item { Layout.fillWidth: true }
 
-                        Button {
-                            text: root.playing ? qsTr("暂停") : qsTr("播放")
-                            highlighted: true
-                            onClicked: root.togglePlayPause()
-                        }
-
-                        Button {
-                            text: qsTr("停止")
-                            onClicked: root.stopPlayback()
+                        Label {
+                            text: playlistModel.count
+                            color: root.highlightColor
+                            font.bold: true
                         }
                     }
-                }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    spacing: 14
-
-                    Pane {
+                    ListView {
+                        id: playlistView
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        Layout.preferredWidth: 1
-                        padding: 16
-                        background: Rectangle {
-                            radius: 24
-                            color: "#0f1724"
-                            border.color: "#263246"
-                            border.width: 1
-                        }
+                        clip: true
+                        spacing: 4
+                        model: playlistModel
+                        currentIndex: root.selectedPlaylistIndex
 
-                        Item {
-                            anchors.fill: parent
+                        delegate: ItemDelegate {
+                            width: playlistView.width
+                            height: 56
+                            highlighted: index === playlistView.currentIndex
+                            onClicked: root.activatePlaylistIndex(index)
 
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 18
-                                color: "#05070b"
-                                border.width: 1
-                                border.color: "#243046"
+                            background: Rectangle {
+                                color: highlighted ? Qt.rgba(0.255, 0.804, 0.322, 0.13)
+                                                   : hovered ? Qt.rgba(1, 1, 1, 0.06) : "transparent"
+                                border.width: highlighted ? 1 : 0
+                                border.color: root.highlightColor
                             }
 
-                            Column {
-                                anchors.centerIn: parent
-                                spacing: 10
-
-                                Rectangle {
-                                    width: 88
-                                    height: 88
-                                    radius: 44
-                                    color: "#0b1220"
-                                    border.color: "#334155"
-                                    border.width: 1
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "▶"
-                                        color: root.playing ? "#38bdf8" : "#94a3b8"
-                                        font.pixelSize: 30
-                                        font.bold: true
-                                    }
-                                }
-
-                                Text {
-                                    text: root.mediaSource === "" ? qsTr("视频预览区") : qsTr("当前媒体已准备就绪")
-                                    color: "#f5f7fb"
-                                    font.pixelSize: 18
-                                    font.bold: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                }
-
-                                Text {
-                                    text: root.mediaSource === "" ? qsTr("选择一个文件后，画面会在这里显示。") : root.mediaSource
-                                    color: "#94a3b8"
-                                    font.pixelSize: 12 
-                                    wrapMode: Text.WordWrap
-                                    horizontalAlignment: Text.AlignHCenter
-                                    width: 360
-                                }
-                            }
-
-                            Item {
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                anchors.margins: 16
-                                height: 70
-
-                                RowLayout {
-                                    anchors.fill: parent
-                                    spacing: 12
-
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 6
-
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 8
-
-                                            Text {
-                                                text: root.formatTime(root.positionMs)
-                                                color: "#cbd5e1"
-                                                font.pixelSize: 11
-                                                width: 48
-                                            }
-
-                                            Slider {
-                                                id: desktopProgressSlider
-                                                Layout.fillWidth: true
-                                                from: 0
-                                                to: 1
-                                                value: root.progressValue()
-                                                onMoved: root.applySeek(Math.round(value * root.durationMs))
-                                            }
-
-                                            Text {
-                                                text: root.formatTime(root.durationMs)
-                                                color: "#cbd5e1"
-                                                font.pixelSize: 11
-                                                width: 48
-                                                horizontalAlignment: Text.AlignRight
-                                            }
-                                        }
-
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 10
-
-                                            Text {
-                                                text: qsTr("播放速度")
-                                                color: "#94a3b8"
-                                                font.pixelSize: 11
-                                            }
-
-                                            Repeater {
-                                                model: [0.75, 1.0, 1.25, 1.5]
-
-                                                delegate: Button {
-                                                    text: `${modelData.toFixed(2).replace(/\.00$/, "")}x`
-                                                    checkable: true
-                                                    checked: Math.abs(root.playbackSpeed - modelData) < 0.001
-                                                    onClicked: root.playbackSpeed = modelData
-                                                }
-                                            }
-
-                                            Item { Layout.fillWidth: true }
-
-                                            CheckBox {
-                                                Layout.minimumWidth: 96
-                                                Layout.preferredWidth: 96
-                                                padding: 0
-                                                text: qsTr("静音")
-                                                checked: root.muted
-                                                indicator.width: 18
-                                                indicator.height: 18
-                                                contentItem: Text {
-                                                    text: parent.text
-                                                    color: "#e5eefc"
-                                                    font.pixelSize: 12
-                                                    verticalAlignment: Text.AlignVCenter
-                                                    elide: Text.ElideRight
-                                                    leftPadding: 6
-                                                }
-                                                onToggled: {
-                                                    root.muted = checked
-                                                    root.muteRequested(checked)
-                                                    root.callController("setMuted", checked)
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    ColumnLayout {
-                                        Layout.preferredWidth: 190
-                                        spacing: 6
-
-                                        Text {
-                                            text: qsTr("音量")
-                                            color: "#94a3b8"
-                                            font.pixelSize: 11
-                                        }
-
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 8
-
-                                            Text {
-                                                text: "0"
-                                                color: "#94a3b8"
-                                                font.pixelSize: 10
-                                            }
-
-                                            Slider {
-                                                Layout.fillWidth: true
-                                                from: 0
-                                                to: 1
-                                                value: root.volume
-                                                onMoved: root.applyVolume(value)
-                                            }
-
-                                            Text {
-                                                text: "100"
-                                                color: "#94a3b8"
-                                                font.pixelSize: 10
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Pane {
-                        Layout.preferredWidth: 320
-                        Layout.fillHeight: true
-                        padding: 16
-                        background: Rectangle {
-                            radius: 24
-                            color: "#111827"
-                            border.color: "#263246"
-                            border.width: 1
-                        }
-
-                        ColumnLayout {
-                            anchors.fill: parent
-                            spacing: 12
-
-                            RowLayout {
-                                Layout.fillWidth: true
-
-                                Text {
-                                    text: qsTr("播放列表")
-                                    color: "#f5f7fb"
-                                    font.pixelSize: 16
-                                    font.bold: true
-                                }
-
-                                Item { Layout.fillWidth: true }
+                            contentItem: ColumnLayout {
+                                spacing: 2
 
                                 Label {
-                                    text: `${playlistModel.count}`
-                                    color: "#dbeafe"
-                                    padding: 6
-                                    background: Rectangle {
-                                        radius: 999
-                                        color: "#1d4ed8"
-                                    }
+                                    Layout.fillWidth: true
+                                    text: title
+                                    color: root.secondaryColor
+                                    font.pixelSize: 13
+                                    elide: Text.ElideRight
                                 }
-                            }
 
-                            ScrollView {
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                clip: true
-
-                                ListView {
-                                    id: playlistView
-                                    width: parent.width
-                                    height: parent.height
-                                    spacing: 10
-                                    model: playlistModel
-                                    currentIndex: root.selectedPlaylistIndex
-
-                                    delegate: ItemDelegate {
-                                        width: playlistView.width
-                                        text: title
-                                        highlighted: index === playlistView.currentIndex
-                                        onClicked: root.activatePlaylistIndex(index)
-
-                                        contentItem: ColumnLayout {
-                                            spacing: 2
-
-                                            Text {
-                                                text: title
-                                                color: "#f8fafc"
-                                                font.pixelSize: 13
-                                                elide: Text.ElideRight
-                                            }
-
-                                            Text {
-                                                text: source
-                                                color: "#94a3b8"
-                                                font.pixelSize: 11
-                                                elide: Text.ElideRight
-                                            }
-                                        }
-                                    }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: source
+                                    color: root.dimColor
+                                    font.pixelSize: 11
+                                    elide: Text.ElideMiddle
                                 }
                             }
                         }
@@ -578,333 +457,184 @@ Item {
                 }
             }
         }
-    }
 
-    Component {
-        id: stackedLayout
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 8
 
-        Item {
-            anchors.fill: parent
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 4
+                Layout.rightMargin: 4
+                spacing: 10
 
-            ColumnLayout {
-                anchors.fill: parent
-                spacing: 14
+                Label {
+                    text: root.formatTime(root.positionMs)
+                    color: root.secondaryColor
+                    font.bold: true
+                    font.pixelSize: 12
+                    Layout.preferredWidth: 64
+                }
 
-                Pane {
+                MediaSlider {
                     Layout.fillWidth: true
-                    padding: 16
-                    background: Rectangle {
-                        radius: 20
-                        color: "#131b29"
-                        border.color: "#2b3648"
-                        border.width: 1
+                    enabled: root.durationMs > 0
+                    to: 1.0
+                    value: root.progressValue()
+                    railColor: root.highlightColor
+                    railOpacity: root.mediaSource === "" ? 0.10 : 0.22
+                    onMoved: root.applySeek(Math.round(value * root.durationMs))
+                }
+
+                Label {
+                    text: root.formatTime(root.durationMs)
+                    color: root.secondaryColor
+                    font.bold: true
+                    font.pixelSize: 12
+                    horizontalAlignment: Text.AlignRight
+                    Layout.preferredWidth: 64
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.preferredHeight: root.compactLayout ? 116 : 70
+                spacing: 10
+
+                RowLayout {
+                    Layout.fillWidth: !root.compactLayout
+                    Layout.maximumWidth: root.compactLayout ? 16777215 : 210
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 8
+
+                    Image {
+                        visible: !root.compactLayout
+                        source: root.iconBase + "Rate_Icon.svg"
+                        Layout.preferredWidth: 22
+                        Layout.preferredHeight: 22
                     }
 
-                    ColumnLayout {
-                        anchors.fill: parent
-                        spacing: 12
+                    MediaSlider {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: root.compactLayout ? 80 : 110
+                        from: 0.5
+                        to: 2.5
+                        stepSize: 0.5
+                        snapMode: Slider.SnapOnRelease
+                        value: root.playbackSpeed
+                        onMoved: root.applyPlaybackSpeed(value)
+                    }
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 10
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 4
-
-                                Text {
-                                    text: root.mediaTitle
-                                    color: "#f5f7fb"
-                                    font.pixelSize: 20
-                                    font.bold: true
-                                    elide: Text.ElideRight
-                                    Layout.fillWidth: true
-                                }
-
-                                Text {
-                                    text: root.mediaSubtitle
-                                    color: "#98a6be"
-                                    font.pixelSize: 12
-                                    wrapMode: Text.WordWrap
-                                    Layout.fillWidth: true
-                                }
-                            }
-
-                            Label {
-                                text: root.stateLabel
-                                color: "#dce8ff"
-                                padding: 8
-                                background: Rectangle {
-                                    radius: 999
-                                    color: root.playing ? "#0f766e" : "#334155"
-                                }
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 10
-
-                            Button {
-                                text: qsTr("打开文件")
-                                Layout.fillWidth: true
-                                onClicked: {
-                                    root.openFileRequested()
-                                    root.callController("openFile")
-                                }
-                            }
-
-                            Button {
-                                text: root.playing ? qsTr("暂停") : qsTr("播放")
-                                Layout.fillWidth: true
-                                highlighted: true
-                                onClicked: root.togglePlayPause()
-                            }
-
-                            Button {
-                                text: qsTr("停止")
-                                Layout.fillWidth: true
-                                onClicked: root.stopPlayback()
-                            }
-                        }
+                    Label {
+                        text: root.playbackSpeed.toFixed(1) + "x"
+                        color: root.highlightColor
+                        font.bold: true
+                        Layout.preferredWidth: 36
                     }
                 }
 
-                Pane {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.preferredHeight: 360
-                    padding: 16
-                    background: Rectangle {
-                        radius: 24
-                        color: "#0f1724"
-                        border.color: "#263246"
-                        border.width: 1
+                Item { Layout.fillWidth: true }
+
+                RowLayout {
+                    Layout.alignment: Qt.AlignHCenter
+                    spacing: root.compactLayout ? 8 : 18
+
+                    ControlButton {
+                        source: root.iconBase + "Previous_Icon.svg"
+                        onClicked: root.activateRelativePlaylist(-1)
                     }
 
-                    ColumnLayout {
-                        anchors.fill: parent
-                        spacing: 12
+                    ControlButton {
+                        implicitWidth: 54
+                        implicitHeight: 54
+                        source: root.playing ? root.iconBase + "Stop_Icon.svg" : root.iconBase + "Play_Icon.svg"
+                        active: true
+                        onClicked: root.togglePlayPause()
+                    }
 
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 220
-                            radius: 18
-                            color: "#05070b"
-                            border.width: 1
-                            border.color: "#243046"
+                    ControlButton {
+                        source: root.iconBase + "Stop_Icon.svg"
+                        onClicked: root.stopPlayback()
+                    }
 
-                            Column {
-                                anchors.centerIn: parent
-                                spacing: 8
-
-                                Text {
-                                    text: "▶"
-                                    color: root.playing ? "#38bdf8" : "#94a3b8"
-                                    font.pixelSize: 30
-                                    font.bold: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    width: parent.width
-                                }
-
-                                Text {
-                                    text: root.mediaSource === "" ? qsTr("视频预览区") : qsTr("当前媒体已准备就绪")
-                                    color: "#f5f7fb"
-                                    font.pixelSize: 17
-                                    font.bold: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    width: parent.width
-                                }
-
-                                Text {
-                                    text: root.mediaSource === "" ? qsTr("选择一个文件后，画面会在这里显示。") : root.mediaSource
-                                    color: "#94a3b8"
-                                    font.pixelSize: 12
-                                    wrapMode: Text.WordWrap
-                                    horizontalAlignment: Text.AlignHCenter
-                                    width: Math.min(parent.width - 32, 420)
-                                }
-                            }
-                        }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 6
-
-                            RowLayout {
-                                Layout.fillWidth: true
-
-                                Text {
-                                    text: root.formatTime(root.positionMs)
-                                    color: "#cbd5e1"
-                                    font.pixelSize: 11
-                                }
-
-                                Item { Layout.fillWidth: true }
-
-                                Text {
-                                    text: root.formatTime(root.durationMs)
-                                    color: "#cbd5e1"
-                                    font.pixelSize: 11
-                                }
-                            }
-
-                            Slider {
-                                Layout.fillWidth: true
-                                from: 0
-                                to: 1
-                                value: root.progressValue()
-                                onMoved: root.applySeek(Math.round(value * root.durationMs))
-                            }
-                        }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 8
-
-                                Text {
-                                    text: qsTr("音量")
-                                    color: "#94a3b8"
-                                    font.pixelSize: 11
-                                }
-
-                                Slider {
-                                    Layout.fillWidth: true
-                                    from: 0
-                                    to: 1
-                                    value: root.volume
-                                    onMoved: root.applyVolume(value)
-                                }
-
-                                CheckBox {
-                                    Layout.minimumWidth: 96
-                                    Layout.preferredWidth: 96
-                                    padding: 0
-                                    text: qsTr("静音")
-                                    checked: root.muted
-                                    indicator.width: 18
-                                    indicator.height: 18
-                                    contentItem: Text {
-                                        text: parent.text
-                                        color: "#e5eefc"
-                                        font.pixelSize: 12
-                                        verticalAlignment: Text.AlignVCenter
-                                        elide: Text.ElideRight
-                                        leftPadding: 6
-                                    }
-                                    onToggled: {
-                                        root.muted = checked
-                                        root.muteRequested(checked)
-                                        root.callController("setMuted", checked)
-                                    }
-                                }
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 8
-
-                                Text {
-                                    text: qsTr("速度")
-                                    color: "#94a3b8"
-                                    font.pixelSize: 11
-                                }
-
-                                Repeater {
-                                    model: [0.75, 1.0, 1.25, 1.5]
-
-                                    delegate: Button {
-                                        text: `${modelData.toFixed(2).replace(/\.00$/, "")}x`
-                                        checkable: true
-                                        checked: Math.abs(root.playbackSpeed - modelData) < 0.001
-                                        onClicked: root.playbackSpeed = modelData
-                                    }
-                                }
-                            }
-                        }
+                    ControlButton {
+                        source: root.iconBase + "Next_Icon.svg"
+                        onClicked: root.activateRelativePlaylist(1)
                     }
                 }
 
-                Pane {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.preferredHeight: 240
-                    padding: 16
-                    background: Rectangle {
-                        radius: 24
-                        color: "#111827"
-                        border.color: "#263246"
-                        border.width: 1
+                Item { Layout.fillWidth: true }
+
+                RowLayout {
+                    Layout.fillWidth: !root.compactLayout
+                    Layout.maximumWidth: root.compactLayout ? 16777215 : 230
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 8
+
+                    ControlButton {
+                        implicitWidth: 36
+                        implicitHeight: 36
+                        source: root.iconBase + "Mute_Icon.svg"
+                        active: root.muted
+                        onClicked: root.applyMuted(!root.muted)
                     }
 
-                    ColumnLayout {
-                        anchors.fill: parent
-                        spacing: 12
+                    MediaSlider {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: root.compactLayout ? 80 : 120
+                        enabled: !root.muted
+                        from: 0
+                        to: 1
+                        value: root.volume
+                        onMoved: root.applyVolume(value)
+                    }
 
-                        RowLayout {
-                            Layout.fillWidth: true
+                    Image {
+                        source: root.iconBase + "Volume_Icon.svg"
+                        Layout.preferredWidth: 22
+                        Layout.preferredHeight: 22
+                    }
+                }
+            }
 
-                            Text {
-                                text: qsTr("播放鍒楄〃")
-                                color: "#f5f7fb"
-                                font.pixelSize: 16
-                                font.bold: true
-                            }
+            Pane {
+                visible: root.compactLayout
+                Layout.fillWidth: true
+                Layout.preferredHeight: 176
+                padding: 0
+                background: Rectangle {
+                    color: Qt.rgba(1, 1, 1, 0.035)
+                    border.color: Qt.rgba(1, 1, 1, 0.08)
+                    border.width: 1
+                }
 
-                            Item { Layout.fillWidth: true }
+                ListView {
+                    id: compactPlaylistView
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    clip: true
+                    spacing: 4
+                    model: playlistModel
+                    currentIndex: root.selectedPlaylistIndex
 
-                            Label {
-                                text: `${playlistModel.count}`
-                                color: "#dbeafe"
-                                padding: 6
-                                background: Rectangle {
-                                    radius: 999
-                                    color: "#1d4ed8"
-                                }
-                            }
+                    delegate: ItemDelegate {
+                        width: compactPlaylistView.width
+                        height: 48
+                        highlighted: index === compactPlaylistView.currentIndex
+                        onClicked: root.activatePlaylistIndex(index)
+
+                        background: Rectangle {
+                            color: highlighted ? Qt.rgba(0.255, 0.804, 0.322, 0.13)
+                                               : hovered ? Qt.rgba(1, 1, 1, 0.06) : "transparent"
+                            border.width: highlighted ? 1 : 0
+                            border.color: root.highlightColor
                         }
 
-                        ScrollView {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-
-                            ListView {
-                                id: compactPlaylistView
-                                width: parent.width
-                                height: parent.height
-                                spacing: 10
-                                model: playlistModel
-                                currentIndex: root.selectedPlaylistIndex
-
-                                delegate: ItemDelegate {
-                                    width: compactPlaylistView.width
-                                    highlighted: index === compactPlaylistView.currentIndex
-                                    onClicked: root.activatePlaylistIndex(index)
-
-                                    contentItem: ColumnLayout {
-                                        spacing: 2
-
-                                        Text {
-                                            text: title
-                                            color: "#f8fafc"
-                                            font.pixelSize: 13
-                                            elide: Text.ElideRight
-                                        }
-
-                                        Text {
-                                            text: source
-                                            color: "#94a3b8"
-                                            font.pixelSize: 11
-                                            elide: Text.ElideRight
-                                        }
-                                    }
-                                }
-                            }
+                        contentItem: Label {
+                            text: `${title}  ${root.formatTime(durationMs)}`
+                            color: root.secondaryColor
+                            elide: Text.ElideRight
+                            verticalAlignment: Text.AlignVCenter
                         }
                     }
                 }
