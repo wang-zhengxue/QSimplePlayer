@@ -7,15 +7,15 @@ Item {
 
     property var playerController: null
 
-    property string mediaTitle: "" 
-    property string mediaSubtitle: ""
-    property string mediaSource: ""
-    property bool playing: false
-    property bool muted: false
-    property real volume: 0.8
-    property real playbackSpeed: 1.0
-    property int positionMs: 0
-    property int durationMs: 0
+    readonly property string mediaTitle: playerController ? (playerController.mediaTitle || "") : ""
+    readonly property string mediaSubtitle: playerController ? (playerController.mediaSubtitle || "") : ""
+    readonly property string mediaSource: playerController ? (playerController.mediaSourceDisplay || "") : ""
+    readonly property bool playing: playerController ? playerController.playing : false
+    readonly property bool muted: playerController ? playerController.muted : false
+    readonly property real volume: playerController && typeof playerController.volume === "number" ? playerController.volume : 0.8
+    readonly property real playbackSpeed: playerController && typeof playerController.playbackSpeed === "number" ? playerController.playbackSpeed : 1.0
+    readonly property int positionMs: playerController && typeof playerController.positionMs === "number" ? playerController.positionMs : 0
+    readonly property int durationMs: playerController && typeof playerController.durationMs === "number" ? playerController.durationMs : 0
     property int selectedPlaylistIndex: -1
 
     signal openFileRequested()
@@ -45,29 +45,16 @@ Item {
         return qsTr("已暂停")
     }
 
-    function syncFromController() {
-        if (!playerController) {
-            return
-        }
-
-        mediaTitle = playerController.mediaTitle || ""
-        mediaSubtitle = playerController.mediaSubtitle || ""
-        mediaSource = playerController.mediaSource ? playerController.mediaSource.toString() : ""
-        playing = playerController.playing || false
-        muted = playerController.muted || false
-        volume = typeof playerController.volume === "number" ? playerController.volume : 0.8
-        playbackSpeed = typeof playerController.playbackSpeed === "number" ? playerController.playbackSpeed : 1.0
-        positionMs = typeof playerController.positionMs === "number" ? playerController.positionMs : 0
-        durationMs = typeof playerController.durationMs === "number" ? playerController.durationMs : 0
-    }
-
     function callController(methodName, argument) {
+        console.log(`[PlayerPage.qml] callController: ${methodName}(${typeof argument === "undefined" ? "" : JSON.stringify(argument)})`)
         if (!playerController) {
+            console.log("[PlayerPage.qml] playerController is no exist!")
             return false
         }
 
         const fn = playerController[methodName]
         if (typeof fn !== "function") {
+            console.log("[PlayerPage.qml] fn is not a function!")
             return false
         }
 
@@ -76,6 +63,7 @@ Item {
         } else {
             fn.call(playerController, argument)
         }
+
         return true
     }
 
@@ -112,27 +100,23 @@ Item {
 
     function applySeek(ms) {
         const clamped = Math.max(0, Math.min(durationMs || ms, ms))
-        positionMs = clamped
         seekRequested(clamped)
         callController("seek", clamped)
     }
 
     function applyVolume(value) {
         const clamped = Math.max(0, Math.min(1, value))
-        volume = clamped
         volumeRequested(clamped)
         callController("setVolume", clamped)
     }
 
     function applyMuted(value) {
-        muted = value
         muteRequested(value)
         callController("setMuted", value)
     }
 
     function applyPlaybackSpeed(value) {
         const clamped = Math.max(0.5, Math.min(2.5, value))
-        playbackSpeed = clamped
         callController("setPlaybackSpeed", clamped)
     }
 
@@ -145,12 +129,6 @@ Item {
         playlistActivated(index)
 
         const item = playlistModel.get(index)
-        mediaTitle = item.title
-        mediaSubtitle = item.source
-        mediaSource = item.source
-        durationMs = item.durationMs
-        positionMs = 0
-        playing = false
 
         if (playerController) {
             playerController.openFileUrl(Qt.resolvedUrl(item.source))
@@ -163,22 +141,6 @@ Item {
     function activateRelativePlaylist(offset) {
         const nextIndex = selectedPlaylistIndex < 0 ? 0 : (selectedPlaylistIndex + offset + playlistModel.count) % playlistModel.count
         activatePlaylistIndex(nextIndex)
-    }
-
-    onPlayerControllerChanged: syncFromController()
-
-    Connections {
-        target: root.playerController
-
-        function onMediaTitleChanged() { root.syncFromController() }
-        function onMediaSubtitleChanged() { root.syncFromController() }
-        function onMediaSourceChanged() { root.syncFromController() }
-        function onPlayingChanged() { root.syncFromController() }
-        function onMutedChanged() { root.syncFromController() }
-        function onVolumeChanged() { root.syncFromController() }
-        function onPlaybackSpeedChanged() { root.syncFromController() }
-        function onPositionMsChanged() { root.syncFromController() }
-        function onDurationMsChanged() { root.syncFromController() }
     }
 
     ListModel {

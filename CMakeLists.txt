@@ -2,6 +2,12 @@ cmake_minimum_required(VERSION 3.16)
 
 project(QSimplePlayer VERSION 0.1.1 LANGUAGES CXX)
 
+set(CMAKE_BUILD_TYPE Debug)
+# 这三个设置是 Qt 项目的核心，用于自动处理 moc、ui 和资源文件
+set(CMAKE_AUTOUIC ON)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+
 # 生成版本头文件
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/src/common/version.h.in

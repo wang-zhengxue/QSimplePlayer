@@ -9,6 +9,7 @@ class PlayerController : public QObject
     Q_PROPERTY(QString mediaTitle READ mediaTitle NOTIFY mediaTitleChanged)
     Q_PROPERTY(QString mediaSubtitle READ mediaSubtitle NOTIFY mediaSubtitleChanged)
     Q_PROPERTY(QUrl mediaSource READ mediaSource NOTIFY mediaSourceChanged)
+    Q_PROPERTY(QString mediaSourceDisplay READ mediaSourceDisplay NOTIFY mediaSourceChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
     Q_PROPERTY(bool muted READ muted NOTIFY mutedChanged)
     Q_PROPERTY(float volume READ volume NOTIFY volumeChanged)
@@ -22,6 +23,7 @@ public:
     QString mediaTitle() const;
     QString mediaSubtitle() const;
     QUrl mediaSource() const;
+    QString mediaSourceDisplay() const;
     bool playing() const;
     bool muted() const;
     float volume() const;

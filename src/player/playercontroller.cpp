@@ -32,6 +32,15 @@ QUrl PlayerController::mediaSource() const
     return m_mediaSource;
 }
 
+QString PlayerController::mediaSourceDisplay() const
+{
+    if (m_mediaSource.isLocalFile()) {
+        return m_mediaSource.toLocalFile();
+    }
+
+    return m_mediaSource.toString();
+}
+
 bool PlayerController::playing() const
 {
     return m_playing;
@@ -64,6 +73,7 @@ qint64 PlayerController::durationMs() const
 
 void PlayerController::openFile()
 {
+    qDebug() << "[PlayerController::openFile]";
     emit fileOpenRequested();
 }
 

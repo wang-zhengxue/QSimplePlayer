@@ -3,6 +3,9 @@ import QtQuick.Controls
 import QSimplePlayer
 
 ApplicationWindow {
+    id: mainWindow
+    readonly property var appPlayerController: playerController
+
     visible: true
     width: 960
     height: 600
@@ -10,6 +13,6 @@ ApplicationWindow {
 
     PlayerPage {
         anchors.fill: parent
-        playerController: playerController
+        playerController: mainWindow.appPlayerController
     }
 }
