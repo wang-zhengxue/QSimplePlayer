@@ -1,15 +1,18 @@
 #include <QApplication>
 #include <QDebug>
 #include <QFileDialog>
+#include <QMetaType>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QStandardPaths>
 
 #include "src/player/playercontroller.h"
+#include "src/player/playerstate.h"
 
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+    qRegisterMetaType<PlayerTypes::PlayerState>("PlayerTypes::PlayerState");
     PlayerController playerController;
 
     QObject::connect(&playerController, &PlayerController::fileOpenRequested, &app, [&playerController]() {

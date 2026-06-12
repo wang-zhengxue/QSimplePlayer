@@ -34,16 +34,12 @@ Item {
     readonly property color highlightColor: "#41CD52"
     readonly property string iconBase: "../assets/media-controls/"
     readonly property string displayTitle: mediaTitle === "" ? qsTr("QSimplePlayer") : mediaTitle
-    readonly property string displaySubtitle: mediaSubtitle === "" ? qsTr("打开媒体文件开始播放") : mediaSubtitle
-    readonly property string stateLabel: {
-        if (mediaSource === "") {
-            return qsTr("等待打开")
-        }
-        if (playing) {
-            return qsTr("播放中")
-        }
-        return qsTr("已暂停")
-    }
+    readonly property string controllerStateLabel: playerController ? (playerController.stateLabel || "") : ""
+    readonly property string controllerStatusText: playerController ? (playerController.statusText || "") : ""
+    readonly property string displaySubtitle: controllerStatusText !== ""
+        ? controllerStatusText
+        : (mediaSubtitle === "" ? qsTr("打开媒体文件开始播放") : mediaSubtitle)
+    readonly property string stateLabel: controllerStateLabel === "" ? qsTr("等待打开") : controllerStateLabel
 
     function callController(methodName, argument) {
         console.log(`[PlayerPage.qml] callController: ${methodName}(${typeof argument === "undefined" ? "" : JSON.stringify(argument)})`)

@@ -3,6 +3,10 @@
 #include <QObject>
 #include <QUrl>
 
+#include "playerstate.h"
+
+class PlayerCore;
+
 class PlayerController : public QObject
 {
     Q_OBJECT
@@ -10,26 +14,33 @@ class PlayerController : public QObject
     Q_PROPERTY(QString mediaSubtitle READ mediaSubtitle NOTIFY mediaSubtitleChanged)
     Q_PROPERTY(QUrl mediaSource READ mediaSource NOTIFY mediaSourceChanged)
     Q_PROPERTY(QString mediaSourceDisplay READ mediaSourceDisplay NOTIFY mediaSourceChanged)
+    Q_PROPERTY(QString stateLabel READ stateLabel NOTIFY stateChanged)
+    Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
     Q_PROPERTY(bool muted READ muted NOTIFY mutedChanged)
     Q_PROPERTY(float volume READ volume NOTIFY volumeChanged)
     Q_PROPERTY(float playbackSpeed READ playbackSpeed WRITE setPlaybackSpeed NOTIFY playbackSpeedChanged)
     Q_PROPERTY(qint64 positionMs READ positionMs NOTIFY positionMsChanged)
     Q_PROPERTY(qint64 durationMs READ durationMs NOTIFY durationMsChanged)
+    Q_PROPERTY(PlayerTypes::PlayerState state READ state NOTIFY stateChanged)
 
 public:
     explicit PlayerController(QObject *parent = nullptr);
+    ~PlayerController() override;
 
     QString mediaTitle() const;
     QString mediaSubtitle() const;
     QUrl mediaSource() const;
     QString mediaSourceDisplay() const;
+    QString stateLabel() const;
+    QString statusText() const;
     bool playing() const;
     bool muted() const;
     float volume() const;
     float playbackSpeed() const;
     qint64 positionMs() const;
     qint64 durationMs() const;
+    PlayerTypes::PlayerState state() const;
 
     Q_INVOKABLE void openFile();
     Q_INVOKABLE void openFileUrl(const QUrl &url);
@@ -51,23 +62,10 @@ signals:
     void playbackSpeedChanged();
     void positionMsChanged();
     void durationMsChanged();
+    void stateChanged();
+    void statusTextChanged();
     void fileOpenRequested();
 
 private:
-    void setMediaTitle(const QString &mediaTitle);
-    void setMediaSubtitle(const QString &mediaSubtitle);
-    void setMediaSource(const QUrl &mediaSource);
-    void setPlaying(bool playing);
-    void setPositionMs(qint64 positionMs);
-    void setDurationMs(qint64 durationMs);
-
-    QString m_mediaTitle;
-    QString m_mediaSubtitle;
-    QUrl m_mediaSource;
-    bool m_playing = false;
-    bool m_muted = false;
-    float m_volume = 0.8f;
-    float m_playbackSpeed = 1.0f;
-    qint64 m_positionMs = 0;
-    qint64 m_durationMs = 0;
+    PlayerCore *m_playerCore = nullptr;
 };
