@@ -1,10 +1,12 @@
 #include "playercontroller.h"
 
 #include "playercore.h"
+#include "../playlist/playlistmodel.h"
 
 PlayerController::PlayerController(QObject *parent)
     : QObject(parent)
     , m_playerCore(new PlayerCore(this))
+    , m_playlistModel(new PlaylistModel(this))
 {
     QObject::connect(m_playerCore, &PlayerCore::mediaTitleChanged, this, &PlayerController::mediaTitleChanged);
     QObject::connect(m_playerCore, &PlayerCore::mediaSubtitleChanged, this, &PlayerController::mediaSubtitleChanged);
@@ -17,9 +19,20 @@ PlayerController::PlayerController(QObject *parent)
     QObject::connect(m_playerCore, &PlayerCore::durationMsChanged, this, &PlayerController::durationMsChanged);
     QObject::connect(m_playerCore, &PlayerCore::stateChanged, this, &PlayerController::stateChanged);
     QObject::connect(m_playerCore, &PlayerCore::statusTextChanged, this, &PlayerController::statusTextChanged);
+    QObject::connect(m_playlistModel, &PlaylistModel::currentIndexChanged, this, &PlayerController::playlistCurrentIndexChanged);
+
+    m_playlistModel->appendUrl(QUrl(QStringLiteral("file:///media/sample-01.mp4")), 198000);
+    m_playlistModel->appendUrl(QUrl(QStringLiteral("file:///media/sample-02.mp4")), 246000);
+    m_playlistModel->appendUrl(QUrl(QStringLiteral("file:///media/sample-03.mp4")), 133000);
+    m_playlistModel->appendUrl(QUrl(QStringLiteral("file:///media/sample-04.mp4")), 301000);
 }
 
 PlayerController::~PlayerController() = default;
+
+QObject *PlayerController::playlistModel() const
+{
+    return m_playlistModel;
+}
 
 QString PlayerController::mediaTitle() const
 {
@@ -93,6 +106,13 @@ void PlayerController::openFile()
 
 void PlayerController::openFileUrl(const QUrl &url)
 {
+    if (m_playlistModel) {
+        const int existingIndex = m_playlistModel->indexOfUrl(url);
+        if (existingIndex >= 0) {
+            m_playlistModel->setCurrentIndex(existingIndex);
+        }
+    }
+
     m_playerCore->openFileUrl(url);
 }
 
@@ -129,4 +149,80 @@ void PlayerController::setMuted(bool muted)
 void PlayerController::setPlaybackSpeed(float playbackSpeed)
 {
     m_playerCore->setPlaybackSpeed(playbackSpeed);
+}
+
+int PlayerController::appendPlaylistUrl(const QUrl &url, qint64 durationMs)
+{
+    if (!m_playlistModel || !url.isValid() || url.isEmpty()) {
+        return -1;
+    }
+
+    const int index = m_playlistModel->appendUrl(url, durationMs);
+    if (index >= 0) {
+        m_playlistModel->setCurrentIndex(index);
+    }
+    return index;
+}
+
+void PlayerController::activatePlaylistIndex(int index)
+{
+    if (!m_playlistModel || index < 0 || index >= m_playlistModel->count()) {
+        return;
+    }
+
+    m_playlistModel->setCurrentIndex(index);
+    const PlaylistItem item = m_playlistModel->itemAt(index);
+    openFileUrl(item.url);
+    setPlaybackSpeed(playbackSpeed());
+    setVolume(volume());
+    setMuted(muted());
+}
+
+void PlayerController::activateRelativePlaylist(int offset)
+{
+    if (!m_playlistModel || m_playlistModel->count() <= 0) {
+        return;
+    }
+
+    const int currentIndex = m_playlistModel->currentIndex();
+    const int nextIndex = currentIndex < 0 ? 0 : (currentIndex + offset + m_playlistModel->count()) % m_playlistModel->count();
+    activatePlaylistIndex(nextIndex);
+}
+
+bool PlayerController::removePlaylistIndex(int index)
+{
+    if (!m_playlistModel) {
+        return false;
+    }
+
+    const bool removingCurrent = index == m_playlistModel->currentIndex();
+    const bool removed = m_playlistModel->removeAt(index);
+    if (!removed) {
+        return false;
+    }
+
+    if (m_playlistModel->count() <= 0) {
+        m_playerCore->clearMedia();
+        return true;
+    }
+
+    if (removingCurrent) {
+        const int newCurrentIndex = m_playlistModel->currentIndex();
+        if (newCurrentIndex >= 0) {
+            const PlaylistItem item = m_playlistModel->itemAt(newCurrentIndex);
+            openFileUrl(item.url);
+        }
+    }
+
+    return true;
+}
+
+void PlayerController::clearPlaylist()
+{
+    if (!m_playlistModel) {
+        return;
+    }
+
+    m_playlistModel->clear();
+    m_playerCore->clearMedia();
 }

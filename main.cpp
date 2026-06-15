@@ -33,6 +33,12 @@ int main(int argc, char *argv[])
 
         const QUrl selectedUrl = QUrl::fromLocalFile(selectedFile);
         qDebug() << "[QSimplePlayer] selected media file:" << selectedUrl.toString();
+        const int playlistIndex = playerController.appendPlaylistUrl(selectedUrl);
+        if (playlistIndex >= 0) {
+            playerController.activatePlaylistIndex(playlistIndex);
+            return;
+        }
+
         playerController.openFileUrl(selectedUrl);
     });
 

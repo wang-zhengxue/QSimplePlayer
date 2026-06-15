@@ -6,10 +6,12 @@
 #include "playerstate.h"
 
 class PlayerCore;
+class PlaylistModel;
 
 class PlayerController : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(QObject *playlistModel READ playlistModel CONSTANT)
     Q_PROPERTY(QString mediaTitle READ mediaTitle NOTIFY mediaTitleChanged)
     Q_PROPERTY(QString mediaSubtitle READ mediaSubtitle NOTIFY mediaSubtitleChanged)
     Q_PROPERTY(QUrl mediaSource READ mediaSource NOTIFY mediaSourceChanged)
@@ -28,6 +30,7 @@ public:
     explicit PlayerController(QObject *parent = nullptr);
     ~PlayerController() override;
 
+    QObject *playlistModel() const;
     QString mediaTitle() const;
     QString mediaSubtitle() const;
     QUrl mediaSource() const;
@@ -51,6 +54,11 @@ public:
     Q_INVOKABLE void setVolume(float volume);
     Q_INVOKABLE void setMuted(bool muted);
     Q_INVOKABLE void setPlaybackSpeed(float playbackSpeed);
+    Q_INVOKABLE int appendPlaylistUrl(const QUrl &url, qint64 durationMs = 0);
+    Q_INVOKABLE void activatePlaylistIndex(int index);
+    Q_INVOKABLE void activateRelativePlaylist(int offset);
+    Q_INVOKABLE bool removePlaylistIndex(int index);
+    Q_INVOKABLE void clearPlaylist();
 
 signals:
     void mediaTitleChanged();
@@ -65,7 +73,9 @@ signals:
     void stateChanged();
     void statusTextChanged();
     void fileOpenRequested();
+    void playlistCurrentIndexChanged();
 
 private:
     PlayerCore *m_playerCore = nullptr;
+    PlaylistModel *m_playlistModel = nullptr;
 };

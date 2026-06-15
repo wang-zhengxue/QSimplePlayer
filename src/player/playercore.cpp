@@ -129,6 +129,18 @@ void PlayerCore::openFileUrl(const QUrl &url)
     setState(PlayerTypes::PlayerState::Stopped);
 }
 
+void PlayerCore::clearMedia()
+{
+    setMediaSource(QUrl());
+    setMediaTitle(QString());
+    setMediaSubtitle(QString());
+    setDurationMs(0);
+    setPositionMs(0);
+    setPlaying(false);
+    setStatusText(QString());
+    setState(PlayerTypes::PlayerState::Idle);
+}
+
 void PlayerCore::play()
 {
     if (m_mediaSource.isEmpty()) {

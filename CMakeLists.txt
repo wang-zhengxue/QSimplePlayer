@@ -1,7 +1,10 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.22)
 
 project(QSimplePlayer VERSION 0.1.1 LANGUAGES CXX)
 
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(QT_QML_GENERATE_QMLLS_INI ON)
 set(CMAKE_BUILD_TYPE Debug)
 # 这三个设置是 Qt 项目的核心，用于自动处理 moc、ui 和资源文件
 set(CMAKE_AUTOUIC ON)
@@ -15,11 +18,6 @@ configure_file(
     @ONLY
 )
 
-
-
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(QT_QML_GENERATE_QMLLS_INI ON)
-
 find_package(Qt6 REQUIRED COMPONENTS Quick Widgets)
 
 qt_standard_project_setup(REQUIRES 6.8)
@@ -29,6 +27,8 @@ qt_add_executable(appQSimplePlayer
     src/player/playerstate.h
     src/player/playercore.h src/player/playercore.cpp
     src/player/playercontroller.h src/player/playercontroller.cpp
+    src/playlist/playlistitem.h
+    src/playlist/playlistmodel.h src/playlist/playlistmodel.cpp
 )
 
 qt_add_qml_module(appQSimplePlayer

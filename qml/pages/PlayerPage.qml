@@ -16,7 +16,8 @@ Item {
     readonly property real playbackSpeed: playerController && typeof playerController.playbackSpeed === "number" ? playerController.playbackSpeed : 1.0
     readonly property int positionMs: playerController && typeof playerController.positionMs === "number" ? playerController.positionMs : 0
     readonly property int durationMs: playerController && typeof playerController.durationMs === "number" ? playerController.durationMs : 0
-    property int selectedPlaylistIndex: -1
+    readonly property var playlistModel: playerController ? playerController.playlistModel : null
+    readonly property int selectedPlaylistIndex: playlistModel && typeof playlistModel.currentIndex === "number" ? playlistModel.currentIndex : -1
 
     signal openFileRequested()
     signal playRequested()
@@ -117,35 +118,24 @@ Item {
     }
 
     function activatePlaylistIndex(index) {
-        if (index < 0 || index >= playlistModel.count) {
+        if (!playlistModel || index < 0 || index >= playlistModel.count) {
             return
         }
 
-        selectedPlaylistIndex = index
         playlistActivated(index)
-
-        const item = playlistModel.get(index)
-
-        if (playerController) {
-            playerController.openFileUrl(Qt.resolvedUrl(item.source))
-            playerController.setPlaybackSpeed(playbackSpeed)
-            playerController.setVolume(volume)
-            playerController.setMuted(muted)
-        }
+        callController("activatePlaylistIndex", index)
     }
 
     function activateRelativePlaylist(offset) {
-        const nextIndex = selectedPlaylistIndex < 0 ? 0 : (selectedPlaylistIndex + offset + playlistModel.count) % playlistModel.count
-        activatePlaylistIndex(nextIndex)
+        callController("activateRelativePlaylist", offset)
     }
 
-    ListModel {
-        id: playlistModel
+    function removePlaylistIndex(index) {
+        callController("removePlaylistIndex", index)
+    }
 
-        ListElement { title: "Sample Clip 01"; source: "/media/sample-01.mp4"; durationMs: 198000 }
-        ListElement { title: "Sample Clip 02"; source: "/media/sample-02.mp4"; durationMs: 246000 }
-        ListElement { title: "Sample Clip 03"; source: "/media/sample-03.mp4"; durationMs: 133000 }
-        ListElement { title: "Sample Clip 04"; source: "/media/sample-04.mp4"; durationMs: 301000 }
+    function clearPlaylist() {
+        callController("clearPlaylist")
     }
 
     component ControlButton: Button {
@@ -174,6 +164,33 @@ Item {
                                 : control.active ? Qt.rgba(1, 1, 1, 0.09) : "transparent"
             border.width: control.emphasized || control.active ? 1 : 0
             border.color: control.hovered || control.down ? root.highlightColor : Qt.rgba(1, 1, 1, 0.25)
+        }
+    }
+
+    component TextActionButton: Button {
+        id: textButton
+
+        implicitHeight: 30
+        implicitWidth: Math.max(60, contentItem.implicitWidth + 18)
+        flat: true
+        padding: 0
+
+        contentItem: Label {
+            text: textButton.text
+            color: root.secondaryColor
+            font.pixelSize: 12
+            font.bold: true
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+
+        background: Rectangle {
+            radius: 8
+            color: textButton.down ? Qt.rgba(1, 1, 1, 0.18)
+                                 : textButton.hovered ? Qt.rgba(1, 1, 1, 0.12)
+                                 : Qt.rgba(1, 1, 1, 0.07)
+            border.width: 1
+            border.color: textButton.down ? root.highlightColor : Qt.rgba(1, 1, 1, 0.18)
         }
     }
 
@@ -364,10 +381,22 @@ Item {
                             font.bold: true
                         }
 
+                        TextActionButton {
+                            visible: playlistModel && playlistModel.count > 0
+                            text: qsTr("删除当前")
+                            onClicked: root.removePlaylistIndex(root.selectedPlaylistIndex)
+                        }
+
+                        TextActionButton {
+                            visible: playlistModel && playlistModel.count > 0
+                            text: qsTr("清空列表")
+                            onClicked: root.clearPlaylist()
+                        }
+
                         Item { Layout.fillWidth: true }
 
                         Label {
-                            text: playlistModel.count
+                            text: playlistModel ? playlistModel.count : 0
                             color: root.highlightColor
                             font.bold: true
                         }
@@ -414,6 +443,8 @@ Item {
                                     elide: Text.ElideMiddle
                                 }
                             }
+
+                            onPressAndHold: root.removePlaylistIndex(index)
                         }
                     }
                 }
@@ -601,6 +632,8 @@ Item {
                             elide: Text.ElideRight
                             verticalAlignment: Text.AlignVCenter
                         }
+
+                        onPressAndHold: root.removePlaylistIndex(index)
                     }
                 }
             }

@@ -40,6 +40,7 @@ public:
     PlayerTypes::PlayerState state() const;
 
     void openFileUrl(const QUrl &url);
+    void clearMedia();
     void play();
     void pause();
     void stop();
