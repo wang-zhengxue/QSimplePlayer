@@ -99,18 +99,16 @@ PlayerTypes::PlayerState PlayerController::state() const
     return m_playerCore->state();
 }
 
-void PlayerController::openFile()
-{
-    emit fileOpenRequested();
-}
-
 void PlayerController::openFileUrl(const QUrl &url)
 {
-    if (m_playlistModel) {
-        const int existingIndex = m_playlistModel->indexOfUrl(url);
-        if (existingIndex >= 0) {
-            m_playlistModel->setCurrentIndex(existingIndex);
-        }
+    if (!m_playlistModel || !url.isValid() || url.isEmpty()) {
+        return;
+    }
+
+    const int existingIndex = m_playlistModel->indexOfUrl(url);
+    const int playlistIndex = existingIndex >= 0 ? existingIndex : m_playlistModel->appendUrl(url);
+    if (playlistIndex >= 0) {
+        m_playlistModel->setCurrentIndex(playlistIndex);
     }
 
     m_playerCore->openFileUrl(url);

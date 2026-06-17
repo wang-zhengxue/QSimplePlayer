@@ -43,15 +43,12 @@ Item {
     readonly property string stateLabel: controllerStateLabel === "" ? qsTr("等待打开") : controllerStateLabel
 
     function callController(methodName, argument) {
-        console.log(`[PlayerPage.qml] callController: ${methodName}(${typeof argument === "undefined" ? "" : JSON.stringify(argument)})`)
         if (!playerController) {
-            console.log("[PlayerPage.qml] playerController is no exist!")
             return false
         }
 
         const fn = playerController[methodName]
         if (typeof fn !== "function") {
-            console.log("[PlayerPage.qml] fn is not a function!")
             return false
         }
 
@@ -254,7 +251,6 @@ Item {
                 emphasized: true
                 onClicked: {
                     root.openFileRequested()
-                    root.callController("openFile")
                 }
             }
 

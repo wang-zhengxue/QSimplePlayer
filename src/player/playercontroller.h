@@ -45,7 +45,6 @@ public:
     qint64 durationMs() const;
     PlayerTypes::PlayerState state() const;
 
-    Q_INVOKABLE void openFile();
     Q_INVOKABLE void openFileUrl(const QUrl &url);
     Q_INVOKABLE void play();
     Q_INVOKABLE void pause();
@@ -72,7 +71,6 @@ signals:
     void durationMsChanged();
     void stateChanged();
     void statusTextChanged();
-    void fileOpenRequested();
     void playlistCurrentIndexChanged();
 
 private:

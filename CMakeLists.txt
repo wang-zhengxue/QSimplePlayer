@@ -18,7 +18,7 @@ configure_file(
     @ONLY
 )
 
-find_package(Qt6 REQUIRED COMPONENTS Quick Widgets)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Quick)
 
 qt_standard_project_setup(REQUIRES 6.8)
 
@@ -63,7 +63,7 @@ set_target_properties(appQSimplePlayer PROPERTIES
 target_include_directories(appQSimplePlayer PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/src/common)
 
 target_link_libraries(appQSimplePlayer
-    PRIVATE Qt6::Quick Qt6::Widgets
+    PRIVATE Qt6::Quick
 )
 
 install(TARGETS appQSimplePlayer
