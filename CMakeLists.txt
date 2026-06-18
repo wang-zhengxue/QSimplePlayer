@@ -33,12 +33,16 @@ if(MINGW)
         "${FFMPEG_ROOT}/lib/libavformat.dll.a"
         "${FFMPEG_ROOT}/lib/libavcodec.dll.a"
         "${FFMPEG_ROOT}/lib/libavutil.dll.a"
+        "${FFMPEG_ROOT}/lib/libswscale.dll.a"
+        "${FFMPEG_ROOT}/lib/libswresample.dll.a"
     )
 else()
     set(FFMPEG_LIBRARIES
         "${FFMPEG_ROOT}/lib/avformat.lib"
         "${FFMPEG_ROOT}/lib/avcodec.lib"
         "${FFMPEG_ROOT}/lib/avutil.lib"
+        "${FFMPEG_ROOT}/lib/swscale.lib"
+        "${FFMPEG_ROOT}/lib/swresample.lib"
     )
 endif()
 
@@ -47,6 +51,7 @@ qt_add_executable(appQSimplePlayer
     src/player/playerstate.h
     src/player/playercore.h src/player/playercore.cpp
     src/player/playercontroller.h src/player/playercontroller.cpp
+    src/video/videoframeprovider.h src/video/videoframeprovider.cpp
     src/playlist/playlistitem.h
     src/playlist/playlistmodel.h src/playlist/playlistmodel.cpp
 )
@@ -89,6 +94,7 @@ target_link_libraries(appQSimplePlayer
     PRIVATE
         Qt6::Quick
         ${FFMPEG_LIBRARIES}
+        winmm
 )
 
 add_custom_command(TARGET appQSimplePlayer POST_BUILD
@@ -96,6 +102,8 @@ add_custom_command(TARGET appQSimplePlayer POST_BUILD
         "${FFMPEG_ROOT}/bin/avformat-61.dll"
         "${FFMPEG_ROOT}/bin/avcodec-61.dll"
         "${FFMPEG_ROOT}/bin/avutil-59.dll"
+        "${FFMPEG_ROOT}/bin/swscale-8.dll"
+        "${FFMPEG_ROOT}/bin/swresample-5.dll"
         "$<TARGET_FILE_DIR:appQSimplePlayer>"
 )
 

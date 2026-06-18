@@ -2,6 +2,7 @@
 
 #include "playercore.h"
 #include "../playlist/playlistmodel.h"
+#include "../video/videoframeprovider.h"
 
 PlayerController::PlayerController(QObject *parent)
     : QObject(parent)
@@ -17,6 +18,7 @@ PlayerController::PlayerController(QObject *parent)
     QObject::connect(m_playerCore, &PlayerCore::playbackSpeedChanged, this, &PlayerController::playbackSpeedChanged);
     QObject::connect(m_playerCore, &PlayerCore::positionMsChanged, this, &PlayerController::positionMsChanged);
     QObject::connect(m_playerCore, &PlayerCore::durationMsChanged, this, &PlayerController::durationMsChanged);
+    QObject::connect(m_playerCore, &PlayerCore::videoFrameTokenChanged, this, &PlayerController::videoFrameTokenChanged);
     QObject::connect(m_playerCore, &PlayerCore::stateChanged, this, &PlayerController::stateChanged);
     QObject::connect(m_playerCore, &PlayerCore::statusTextChanged, this, &PlayerController::statusTextChanged);
     QObject::connect(m_playlistModel, &PlaylistModel::currentIndexChanged, this, &PlayerController::playlistCurrentIndexChanged);
@@ -94,9 +96,19 @@ qint64 PlayerController::durationMs() const
     return m_playerCore->durationMs();
 }
 
+qint64 PlayerController::videoFrameToken() const
+{
+    return m_playerCore->videoFrameToken();
+}
+
 PlayerTypes::PlayerState PlayerController::state() const
 {
     return m_playerCore->state();
+}
+
+void PlayerController::setVideoFrameProvider(VideoFrameProvider *videoFrameProvider)
+{
+    m_playerCore->setVideoFrameProvider(videoFrameProvider);
 }
 
 void PlayerController::openFileUrl(const QUrl &url)

@@ -5,6 +5,8 @@
 
 #include "playerstate.h"
 
+class VideoFrameProvider;
+
 class PlayerCore : public QObject
 {
     Q_OBJECT
@@ -20,10 +22,12 @@ class PlayerCore : public QObject
     Q_PROPERTY(float playbackSpeed READ playbackSpeed NOTIFY playbackSpeedChanged)
     Q_PROPERTY(qint64 positionMs READ positionMs NOTIFY positionMsChanged)
     Q_PROPERTY(qint64 durationMs READ durationMs NOTIFY durationMsChanged)
+    Q_PROPERTY(qint64 videoFrameToken READ videoFrameToken NOTIFY videoFrameTokenChanged)
     Q_PROPERTY(PlayerTypes::PlayerState state READ state NOTIFY stateChanged)
 
 public:
     explicit PlayerCore(QObject *parent = nullptr);
+    ~PlayerCore() override;
 
     QString mediaTitle() const;
     QString mediaSubtitle() const;
@@ -37,8 +41,10 @@ public:
     float playbackSpeed() const;
     qint64 positionMs() const;
     qint64 durationMs() const;
+    qint64 videoFrameToken() const;
     PlayerTypes::PlayerState state() const;
 
+    void setVideoFrameProvider(VideoFrameProvider *videoFrameProvider);
     void openFileUrl(const QUrl &url);
     void clearMedia();
     void play();
@@ -59,16 +65,30 @@ signals:
     void playbackSpeedChanged();
     void positionMsChanged();
     void durationMsChanged();
+    void videoFrameTokenChanged();
     void stateChanged();
     void statusTextChanged();
 
 private:
+    struct PlaybackSession;
+
+    bool prepareSession(const QUrl &url, QString *errorMessage = nullptr);
+    void closeSession();
+    void stopPlaybackThread();
+    void startPlaybackThread();
+    void playbackLoop();
+    void presentVideoFrame(const struct AVFrame *frame, double ptsSeconds);
+    bool playAudioFrame(struct AVFrame *frame, double ptsSeconds);
+    void applySeekLocked(qint64 positionMs);
+    void notifyVideoFrameUpdated();
+
     void setMediaTitle(const QString &mediaTitle);
     void setMediaSubtitle(const QString &mediaSubtitle);
     void setMediaSource(const QUrl &mediaSource);
     void setPlaying(bool playing);
     void setPositionMs(qint64 positionMs);
     void setDurationMs(qint64 durationMs);
+    void setVideoFrameToken(qint64 videoFrameToken);
     void setState(PlayerTypes::PlayerState state);
     void setStatusText(const QString &statusText);
 
@@ -82,5 +102,8 @@ private:
     float m_playbackSpeed = 1.0f;
     qint64 m_positionMs = 0;
     qint64 m_durationMs = 0;
+    qint64 m_videoFrameToken = 0;
     PlayerTypes::PlayerState m_state = PlayerTypes::PlayerState::Idle;
+    VideoFrameProvider *m_videoFrameProvider = nullptr;
+    PlaybackSession *m_session = nullptr;
 };

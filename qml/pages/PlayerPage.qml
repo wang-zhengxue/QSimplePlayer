@@ -16,6 +16,7 @@ Item {
     readonly property real playbackSpeed: playerController && typeof playerController.playbackSpeed === "number" ? playerController.playbackSpeed : 1.0
     readonly property int positionMs: playerController && typeof playerController.positionMs === "number" ? playerController.positionMs : 0
     readonly property int durationMs: playerController && typeof playerController.durationMs === "number" ? playerController.durationMs : 0
+    readonly property int videoFrameToken: playerController && typeof playerController.videoFrameToken === "number" ? playerController.videoFrameToken : 0
     readonly property var playlistModel: playerController ? playerController.playlistModel : null
     readonly property int selectedPlaylistIndex: playlistModel && typeof playlistModel.currentIndex === "number" ? playlistModel.currentIndex : -1
 
@@ -301,10 +302,22 @@ Item {
                     border.color: Qt.rgba(1, 1, 1, 0.08)
                 }
 
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    cache: false
+                    asynchronous: false
+                    fillMode: Image.PreserveAspectFit
+                    source: root.mediaSource === ""
+                        ? ""
+                        : `image://videoFrame/current?token=${root.videoFrameToken}`
+                }
+
                 Column {
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 48, 560)
                     spacing: 14
+                    visible: root.mediaSource === ""
 
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
@@ -326,21 +339,56 @@ Item {
 
                     Label {
                         width: parent.width
-                        text: root.mediaSource === "" ? qsTr("视频预览区") : root.mediaSource
+                        text: qsTr("视频预览区")
                         color: root.secondaryColor
                         font.pixelSize: 16
-                        font.bold: root.mediaSource === ""
+                        font.bold: true
                         horizontalAlignment: Text.AlignHCenter
                         elide: Text.ElideMiddle
                     }
 
                     Label {
                         width: parent.width
-                        text: root.mediaSource === "" ? qsTr("界面控制风格已迁移为 Qt 官方多媒体播放器示例样式") : root.stateLabel
+                        text: qsTr("打开媒体文件后将在此处显示 FFmpeg 解码的视频画面")
                         color: root.dimColor
                         font.pixelSize: 12
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.WordWrap
+                    }
+                }
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 10
+                    height: 56
+                    radius: 10
+                    color: Qt.rgba(0.02, 0.04, 0.10, 0.72)
+                    border.width: 1
+                    border.color: Qt.rgba(1, 1, 1, 0.08)
+                    visible: root.mediaSource !== ""
+
+                    Column {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 4
+
+                        Label {
+                            width: parent.width
+                            text: root.mediaSource
+                            color: root.secondaryColor
+                            font.pixelSize: 13
+                            elide: Text.ElideMiddle
+                        }
+
+                        Label {
+                            width: parent.width
+                            text: root.stateLabel
+                            color: root.dimColor
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                        }
                     }
                 }
             }

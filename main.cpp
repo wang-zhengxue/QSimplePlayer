@@ -6,15 +6,19 @@
 
 #include "src/player/playercontroller.h"
 #include "src/player/playerstate.h"
+#include "src/video/videoframeprovider.h"
 
 int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
     qRegisterMetaType<PlayerTypes::PlayerState>("PlayerTypes::PlayerState");
     PlayerController playerController;
+    auto *videoFrameProvider = new VideoFrameProvider;
+    playerController.setVideoFrameProvider(videoFrameProvider);
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("playerController", &playerController);
+    engine.addImageProvider(QStringLiteral("videoFrame"), videoFrameProvider);
     QObject::connect(
         &engine,
         &QQmlApplicationEngine::objectCreationFailed,

@@ -7,6 +7,7 @@
 
 class PlayerCore;
 class PlaylistModel;
+class VideoFrameProvider;
 
 class PlayerController : public QObject
 {
@@ -24,6 +25,7 @@ class PlayerController : public QObject
     Q_PROPERTY(float playbackSpeed READ playbackSpeed WRITE setPlaybackSpeed NOTIFY playbackSpeedChanged)
     Q_PROPERTY(qint64 positionMs READ positionMs NOTIFY positionMsChanged)
     Q_PROPERTY(qint64 durationMs READ durationMs NOTIFY durationMsChanged)
+    Q_PROPERTY(qint64 videoFrameToken READ videoFrameToken NOTIFY videoFrameTokenChanged)
     Q_PROPERTY(PlayerTypes::PlayerState state READ state NOTIFY stateChanged)
 
 public:
@@ -43,8 +45,10 @@ public:
     float playbackSpeed() const;
     qint64 positionMs() const;
     qint64 durationMs() const;
+    qint64 videoFrameToken() const;
     PlayerTypes::PlayerState state() const;
 
+    void setVideoFrameProvider(VideoFrameProvider *videoFrameProvider);
     Q_INVOKABLE void openFileUrl(const QUrl &url);
     Q_INVOKABLE void play();
     Q_INVOKABLE void pause();
@@ -69,6 +73,7 @@ signals:
     void playbackSpeedChanged();
     void positionMsChanged();
     void durationMsChanged();
+    void videoFrameTokenChanged();
     void stateChanged();
     void statusTextChanged();
     void playlistCurrentIndexChanged();
