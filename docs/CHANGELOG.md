@@ -7,8 +7,17 @@
 
 ## [Unreleased]
 
+### Added
+- 为播放器新增 `VideoFrameProvider`，通过 `QQuickImageProvider` 向 QML 提供 FFmpeg 解码后的视频帧
+- 为项目新增 `swscale`、`swresample` 与 `winmm` 相关构建链接与运行时依赖复制配置
+
 ### Changed
-- 暂无已归档变更
+- `PlayerCore` 从仅维护状态的原型实现扩展为真实播放核心，支持 FFmpeg 解封装、音视频解码、视频格式转换与音频重采样
+- `PlayerCore::openFileUrl()` 由模拟媒体加载改为真实读取媒体信息，并打印封装格式、时长、码率与流信息
+- `PlayerController` 与 `main.cpp` 补充视频帧提供器接线，将视频帧刷新状态暴露给 QML
+- `PlayerPage.qml` 将中央预览占位区替换为实际视频画面显示区域，并保留空态提示与媒体状态栏
+- 项目播放链路调整为 `Qt Quick + QML + FFmpeg` 原生实现，未使用 `Qt Multimedia` 播放模块
+- Windows 平台下新增基于 `waveOut` 的基础音频输出能力
 
 ## [0.1.1] - 2026-06-18
 

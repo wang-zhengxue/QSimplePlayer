@@ -5,7 +5,9 @@
 
 #include "playerstate.h"
 
+class QThread;
 class VideoFrameProvider;
+class PlaybackWorker;
 
 class PlayerCore : public QObject
 {
@@ -69,18 +71,18 @@ signals:
     void stateChanged();
     void statusTextChanged();
 
-private:
+public:
     struct PlaybackSession;
+    void notifyVideoFrameUpdated();
+    void updatePlaybackPosition(qint64 positionMs);
+
+private:
 
     bool prepareSession(const QUrl &url, QString *errorMessage = nullptr);
     void closeSession();
     void stopPlaybackThread();
     void startPlaybackThread();
-    void playbackLoop();
-    void presentVideoFrame(const struct AVFrame *frame, double ptsSeconds);
-    bool playAudioFrame(struct AVFrame *frame, double ptsSeconds);
-    void applySeekLocked(qint64 positionMs);
-    void notifyVideoFrameUpdated();
+    void seekSession(qint64 positionMs);
 
     void setMediaTitle(const QString &mediaTitle);
     void setMediaSubtitle(const QString &mediaSubtitle);
@@ -106,4 +108,6 @@ private:
     PlayerTypes::PlayerState m_state = PlayerTypes::PlayerState::Idle;
     VideoFrameProvider *m_videoFrameProvider = nullptr;
     PlaybackSession *m_session = nullptr;
+    QThread *m_playbackThread = nullptr;
+    PlaybackWorker *m_playbackWorker = nullptr;
 };

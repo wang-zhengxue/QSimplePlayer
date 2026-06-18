@@ -1,6 +1,7 @@
 #include "videoframeprovider.h"
 
 #include <QColor>
+#include <QMutexLocker>
 #include <QPainter>
 
 VideoFrameProvider::VideoFrameProvider()
@@ -41,18 +42,18 @@ QImage VideoFrameProvider::requestImage(const QString &, QSize *size, const QSiz
 
 void VideoFrameProvider::updateFrame(const QImage &frame)
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
+    QMutexLocker lock(&m_mutex);
     m_currentFrame = frame;
 }
 
 void VideoFrameProvider::clearFrame()
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
+    QMutexLocker lock(&m_mutex);
     m_currentFrame = QImage();
 }
 
 QImage VideoFrameProvider::currentFrame() const
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
+    QMutexLocker lock(&m_mutex);
     return m_currentFrame;
 }

@@ -7,17 +7,14 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QMetaObject>
+#include <QObject>
+#include <QPointer>
+#include <QThread>
 #include <QStringList>
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cmath>
-#include <cstdint>
-#include <memory>
-#include <mutex>
-#include <thread>
-#include <vector>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -32,9 +29,7 @@ extern "C" {
 #include <libavutil/channel_layout.h>
 #include <libavutil/dict.h>
 #include <libavutil/imgutils.h>
-#include <libavutil/opt.h>
 #include <libavutil/samplefmt.h>
-#include <libavutil/time.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 }
@@ -155,14 +150,6 @@ double streamPtsSeconds(const AVFrame *frame, const AVStream *stream)
 
     return pts * av_q2d(stream->time_base);
 }
-
-template <typename T>
-void freeFFmpeg(T **ptr, void (*freeFn)(T **))
-{
-    if (ptr && *ptr) {
-        freeFn(ptr);
-    }
-}
 }
 
 struct PlayerCore::PlaybackSession
@@ -181,8 +168,6 @@ struct PlayerCore::PlaybackSession
     QByteArray videoBuffer;
     QByteArray audioBuffer;
     int targetAudioChannels = 2;
-    std::thread playbackThread;
-    std::mutex stateMutex;
     std::atomic<bool> stopRequested = false;
     std::atomic<bool> pauseRequested = false;
     std::atomic<bool> seekRequested = false;
@@ -191,6 +176,279 @@ struct PlayerCore::PlaybackSession
 #ifdef Q_OS_WIN
     HWAVEOUT waveOut = nullptr;
 #endif
+};
+
+class PlaybackWorker : public QObject
+{
+    Q_OBJECT
+
+public:
+    PlaybackWorker(PlayerCore *playerCore,
+                   PlayerCore::PlaybackSession *session,
+                   VideoFrameProvider *videoFrameProvider)
+        : m_playerCore(playerCore)
+        , m_session(session)
+        , m_videoFrameProvider(videoFrameProvider)
+    {
+    }
+
+public slots:
+    void run()
+    {
+        if (!m_playerCore || !m_session || !m_session->formatContext || !m_session->packet || !m_session->decodeFrame) {
+            emit finished(false);
+            return;
+        }
+
+        bool reachedEnd = false;
+        double lastVideoPts = 0.0;
+
+        while (!m_session->stopRequested.load()) {
+            if (m_session->pauseRequested.load()) {
+                QThread::msleep(20);
+                continue;
+            }
+
+            if (m_session->seekRequested.exchange(false)) {
+                applySeek(m_session->pendingSeekMs.load());
+                lastVideoPts = 0.0;
+            }
+
+            const int readResult = av_read_frame(m_session->formatContext, m_session->packet);
+            if (readResult == AVERROR_EOF) {
+                reachedEnd = true;
+                break;
+            }
+            if (readResult < 0) {
+                qWarning().noquote() << "FFmpeg read frame failed:" << ffmpegErrorString(readResult);
+                break;
+            }
+
+            AVCodecContext *codecContext = nullptr;
+            AVStream *stream = nullptr;
+            const bool isVideoPacket = m_session->packet->stream_index == m_session->videoStreamIndex;
+            const bool isAudioPacket = m_session->packet->stream_index == m_session->audioStreamIndex;
+
+            if (isVideoPacket) {
+                codecContext = m_session->videoCodecContext;
+                stream = m_session->formatContext->streams[m_session->videoStreamIndex];
+            } else if (isAudioPacket) {
+                codecContext = m_session->audioCodecContext;
+                stream = m_session->formatContext->streams[m_session->audioStreamIndex];
+            } else {
+                av_packet_unref(m_session->packet);
+                continue;
+            }
+
+            const int sendResult = avcodec_send_packet(codecContext, m_session->packet);
+            av_packet_unref(m_session->packet);
+            if (sendResult < 0) {
+                qWarning().noquote() << "FFmpeg send packet failed:" << ffmpegErrorString(sendResult);
+                continue;
+            }
+
+            while (!m_session->stopRequested.load()) {
+                const int receiveResult = avcodec_receive_frame(codecContext, m_session->decodeFrame);
+                if (receiveResult == AVERROR(EAGAIN) || receiveResult == AVERROR_EOF) {
+                    break;
+                }
+                if (receiveResult < 0) {
+                    qWarning().noquote() << "FFmpeg receive frame failed:" << ffmpegErrorString(receiveResult);
+                    break;
+                }
+
+                const double ptsSeconds = streamPtsSeconds(m_session->decodeFrame, stream);
+                const qint64 ptsMs = static_cast<qint64>(ptsSeconds * 1000.0);
+                QMetaObject::invokeMethod(m_playerCore, [playerCore = QPointer<PlayerCore>(m_playerCore), ptsMs]() {
+                    if (playerCore) {
+                        playerCore->updatePlaybackPosition(ptsMs);
+                    }
+                }, Qt::QueuedConnection);
+
+                if (isVideoPacket) {
+                    presentVideoFrame(m_session->decodeFrame, ptsSeconds, lastVideoPts);
+                    lastVideoPts = ptsSeconds;
+                } else if (isAudioPacket) {
+                    if (!playAudioFrame(m_session->decodeFrame)) {
+                        m_session->stopRequested = true;
+                        break;
+                    }
+                }
+
+                av_frame_unref(m_session->decodeFrame);
+            }
+        }
+
+        emit finished(reachedEnd);
+    }
+
+signals:
+    void finished(bool reachedEnd);
+
+private:
+    void applySeek(qint64 positionMs)
+    {
+        if (!m_session || !m_session->formatContext) {
+            return;
+        }
+
+        const int64_t seekTarget = positionMs * (AV_TIME_BASE / 1000);
+        av_seek_frame(m_session->formatContext, -1, seekTarget, AVSEEK_FLAG_BACKWARD);
+
+        if (m_session->videoCodecContext) {
+            avcodec_flush_buffers(m_session->videoCodecContext);
+        }
+        if (m_session->audioCodecContext) {
+            avcodec_flush_buffers(m_session->audioCodecContext);
+        }
+    }
+
+    void presentVideoFrame(const AVFrame *frame, double ptsSeconds, double lastVideoPts)
+    {
+        if (!m_session || !m_session->swsContext || !m_videoFrameProvider || !frame || !m_session->videoCodecContext) {
+            return;
+        }
+
+        sws_scale(
+            m_session->swsContext,
+            frame->data,
+            frame->linesize,
+            0,
+            m_session->videoCodecContext->height,
+            m_session->rgbFrame->data,
+            m_session->rgbFrame->linesize);
+
+        QImage image(
+            reinterpret_cast<const uchar *>(m_session->rgbFrame->data[0]),
+            m_session->videoCodecContext->width,
+            m_session->videoCodecContext->height,
+            m_session->rgbFrame->linesize[0],
+            QImage::Format_RGB888);
+
+        m_videoFrameProvider->updateFrame(image.copy());
+        QMetaObject::invokeMethod(m_playerCore, [playerCore = QPointer<PlayerCore>(m_playerCore)]() {
+            if (playerCore) {
+                playerCore->notifyVideoFrameUpdated();
+            }
+        }, Qt::QueuedConnection);
+
+        if (ptsSeconds > 0.0 && m_playerCore->playbackSpeed() > 0.0f) {
+            const double frameDelta = ptsSeconds - lastVideoPts;
+            if (frameDelta > 0.0) {
+                const auto sleepMs = static_cast<int>(std::clamp(frameDelta * 1000.0 / m_playerCore->playbackSpeed(), 0.0, 80.0));
+                if (sleepMs > 0) {
+                    QThread::msleep(static_cast<unsigned long>(sleepMs));
+                }
+            }
+        }
+    }
+
+    bool playAudioFrame(AVFrame *frame)
+    {
+        if (!m_session || !m_session->swrContext || !frame) {
+            return true;
+        }
+
+        const int outputSamples = av_rescale_rnd(
+            swr_get_delay(m_session->swrContext, frame->sample_rate) + frame->nb_samples,
+            kTargetAudioSampleRate,
+            frame->sample_rate,
+            AV_ROUND_UP);
+
+        const int outputBytes = av_samples_get_buffer_size(
+            nullptr,
+            m_session->targetAudioChannels,
+            outputSamples,
+            kTargetAudioSampleFormat,
+            1);
+        if (outputBytes <= 0) {
+            return false;
+        }
+
+        m_session->audioBuffer.resize(outputBytes);
+        uint8_t *outputData[1] = {
+            reinterpret_cast<uint8_t *>(m_session->audioBuffer.data())
+        };
+
+        const int convertedSamples = swr_convert(
+            m_session->swrContext,
+            outputData,
+            outputSamples,
+            const_cast<const uint8_t **>(frame->extended_data),
+            frame->nb_samples);
+        if (convertedSamples < 0) {
+            qWarning().noquote() << "FFmpeg audio resample failed:" << ffmpegErrorString(convertedSamples);
+            return false;
+        }
+
+        const int convertedBytes = av_samples_get_buffer_size(
+            nullptr,
+            m_session->targetAudioChannels,
+            convertedSamples,
+            kTargetAudioSampleFormat,
+            1);
+        if (convertedBytes <= 0) {
+            return false;
+        }
+
+        if (m_playerCore->muted() || m_playerCore->volume() <= 0.0f) {
+            QThread::msleep(static_cast<unsigned long>(std::max(1, convertedSamples * 1000 / kTargetAudioSampleRate)));
+            return true;
+        }
+
+        auto *samples = reinterpret_cast<int16_t *>(m_session->audioBuffer.data());
+        const int sampleCount = convertedBytes / static_cast<int>(sizeof(int16_t));
+        const float volume = m_playerCore->volume();
+        for (int i = 0; i < sampleCount; ++i) {
+            const int scaled = static_cast<int>(std::lround(samples[i] * volume));
+            samples[i] = static_cast<int16_t>(std::clamp(scaled, -32768, 32767));
+        }
+
+#ifdef Q_OS_WIN
+        if (!m_session->waveOut) {
+            return false;
+        }
+
+        WAVEHDR header = {};
+        header.lpData = m_session->audioBuffer.data();
+        header.dwBufferLength = static_cast<DWORD>(convertedBytes);
+
+        MMRESULT prepareResult = waveOutPrepareHeader(m_session->waveOut, &header, sizeof(header));
+        if (prepareResult != MMSYSERR_NOERROR) {
+            return false;
+        }
+
+        MMRESULT writeResult = waveOutWrite(m_session->waveOut, &header, sizeof(header));
+        if (writeResult != MMSYSERR_NOERROR) {
+            waveOutUnprepareHeader(m_session->waveOut, &header, sizeof(header));
+            return false;
+        }
+
+        while ((header.dwFlags & WHDR_DONE) == 0 && !m_session->stopRequested.load()) {
+            QThread::msleep(2);
+        }
+
+        // 停止播放时不能在缓冲区仍由 waveOut 持有时直接反准备，
+        // 否则很容易在底层音频驱动里触发非法访问。
+        // 这里先主动 reset 设备，让当前缓冲区回到已完成状态，再执行 unprepare。
+        if ((header.dwFlags & WHDR_DONE) == 0) {
+            waveOutReset(m_session->waveOut);
+            while ((header.dwFlags & WHDR_DONE) == 0) {
+                QThread::msleep(1);
+            }
+        }
+
+        waveOutUnprepareHeader(m_session->waveOut, &header, sizeof(header));
+#else
+        QThread::msleep(static_cast<unsigned long>(std::max(1, convertedSamples * 1000 / kTargetAudioSampleRate)));
+#endif
+
+        return true;
+    }
+
+    QPointer<PlayerCore> m_playerCore;
+    PlayerCore::PlaybackSession *m_session = nullptr;
+    VideoFrameProvider *m_videoFrameProvider = nullptr;
 };
 
 PlayerCore::PlayerCore(QObject *parent)
@@ -554,23 +812,54 @@ void PlayerCore::stopPlaybackThread()
     m_session->stopRequested = true;
     m_session->pauseRequested = false;
 
-    if (m_session->playbackThread.joinable()) {
-        m_session->playbackThread.join();
+    if (m_playbackThread) {
+        m_playbackThread->quit();
+        m_playbackThread->wait();
+        delete m_playbackThread;
+        m_playbackThread = nullptr;
     }
+
+    m_playbackWorker = nullptr;
 }
 
 void PlayerCore::startPlaybackThread()
 {
-    if (!m_session || m_session->playbackThread.joinable()) {
+    if (!m_session || m_playbackThread) {
         return;
     }
 
     m_session->stopRequested = false;
     m_session->pauseRequested = false;
     m_session->seekRequested = false;
-    m_session->playbackThread = std::thread([this]() {
-        playbackLoop();
+
+    m_playbackThread = new QThread(this);
+    m_playbackWorker = new PlaybackWorker(this, m_session, m_videoFrameProvider);
+    m_playbackWorker->moveToThread(m_playbackThread);
+
+    connect(m_playbackThread, &QThread::started, m_playbackWorker, &PlaybackWorker::run);
+    connect(m_playbackWorker, &PlaybackWorker::finished, this, [this](bool reachedEnd) {
+        if (reachedEnd) {
+            setPlaying(false);
+            setState(PlayerTypes::PlayerState::Ended);
+            setStatusText(QString());
+        } else if (m_state == PlayerTypes::PlayerState::Playing) {
+            setPlaying(false);
+            setState(PlayerTypes::PlayerState::Stopped);
+            setStatusText(QString());
+        }
+
+        if (m_playbackThread) {
+            m_playbackThread->quit();
+        }
     });
+    connect(m_playbackWorker, &PlaybackWorker::finished, m_playbackWorker, &QObject::deleteLater);
+    connect(m_playbackThread, &QThread::finished, m_playbackThread, &QObject::deleteLater);
+    connect(m_playbackThread, &QThread::finished, this, [this]() {
+        m_playbackThread = nullptr;
+        m_playbackWorker = nullptr;
+    });
+
+    m_playbackThread->start();
 }
 
 void PlayerCore::openFileUrl(const QUrl &url)
@@ -686,7 +975,7 @@ void PlayerCore::play()
         return;
     }
 
-    if (m_session->playbackThread.joinable()) {
+    if (m_playbackThread) {
         m_session->pauseRequested = false;
     } else {
         startPlaybackThread();
@@ -720,7 +1009,7 @@ void PlayerCore::stop()
     }
 
     stopPlaybackThread();
-    applySeekLocked(0);
+    seekSession(0);
 
     if (m_videoFrameProvider) {
         m_videoFrameProvider->clearFrame();
@@ -785,7 +1074,7 @@ void PlayerCore::setPlaybackSpeed(float playbackSpeed)
     emit playbackSpeedChanged();
 }
 
-void PlayerCore::applySeekLocked(qint64 positionMs)
+void PlayerCore::seekSession(qint64 positionMs)
 {
     if (!m_session || !m_session->formatContext) {
         return;
@@ -802,241 +1091,14 @@ void PlayerCore::applySeekLocked(qint64 positionMs)
     }
 }
 
-void PlayerCore::playbackLoop()
-{
-    if (!m_session || !m_session->formatContext || !m_session->packet || !m_session->decodeFrame) {
-        return;
-    }
-
-    bool reachedEnd = false;
-
-    while (!m_session->stopRequested) {
-        if (m_session->pauseRequested) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            continue;
-        }
-
-        if (m_session->seekRequested.exchange(false)) {
-            applySeekLocked(m_session->pendingSeekMs.load());
-        }
-
-        const int readResult = av_read_frame(m_session->formatContext, m_session->packet);
-        if (readResult == AVERROR_EOF) {
-            reachedEnd = true;
-            break;
-        }
-        if (readResult < 0) {
-            qWarning().noquote() << "FFmpeg read frame failed:" << ffmpegErrorString(readResult);
-            break;
-        }
-
-        AVCodecContext *codecContext = nullptr;
-        AVStream *stream = nullptr;
-        const bool isVideoPacket = m_session->packet->stream_index == m_session->videoStreamIndex;
-        const bool isAudioPacket = m_session->packet->stream_index == m_session->audioStreamIndex;
-
-        if (isVideoPacket) {
-            codecContext = m_session->videoCodecContext;
-            stream = m_session->formatContext->streams[m_session->videoStreamIndex];
-        } else if (isAudioPacket) {
-            codecContext = m_session->audioCodecContext;
-            stream = m_session->formatContext->streams[m_session->audioStreamIndex];
-        } else {
-            av_packet_unref(m_session->packet);
-            continue;
-        }
-
-        const int sendResult = avcodec_send_packet(codecContext, m_session->packet);
-        av_packet_unref(m_session->packet);
-        if (sendResult < 0) {
-            qWarning().noquote() << "FFmpeg send packet failed:" << ffmpegErrorString(sendResult);
-            continue;
-        }
-
-        while (!m_session->stopRequested) {
-            const int receiveResult = avcodec_receive_frame(codecContext, m_session->decodeFrame);
-            if (receiveResult == AVERROR(EAGAIN) || receiveResult == AVERROR_EOF) {
-                break;
-            }
-            if (receiveResult < 0) {
-                qWarning().noquote() << "FFmpeg receive frame failed:" << ffmpegErrorString(receiveResult);
-                break;
-            }
-
-            const double ptsSeconds = streamPtsSeconds(m_session->decodeFrame, stream);
-            const qint64 ptsMs = static_cast<qint64>(ptsSeconds * 1000.0);
-            QMetaObject::invokeMethod(this, [this, ptsMs]() {
-                setPositionMs(ptsMs);
-            }, Qt::QueuedConnection);
-
-            if (isVideoPacket) {
-                presentVideoFrame(m_session->decodeFrame, ptsSeconds);
-            } else if (isAudioPacket) {
-                if (!playAudioFrame(m_session->decodeFrame, ptsSeconds)) {
-                    m_session->stopRequested = true;
-                    break;
-                }
-            }
-
-            av_frame_unref(m_session->decodeFrame);
-        }
-    }
-
-    QMetaObject::invokeMethod(this, [this, reachedEnd]() {
-        if (!m_session) {
-            return;
-        }
-
-        if (reachedEnd) {
-            setPlaying(false);
-            setState(PlayerTypes::PlayerState::Ended);
-            setStatusText(QString());
-        } else if (m_state == PlayerTypes::PlayerState::Playing) {
-            setPlaying(false);
-            setState(PlayerTypes::PlayerState::Stopped);
-            setStatusText(QString());
-        }
-    }, Qt::QueuedConnection);
-}
-
-void PlayerCore::presentVideoFrame(const AVFrame *frame, double ptsSeconds)
-{
-    if (!m_session || !m_session->swsContext || !m_videoFrameProvider || !frame || !m_session->videoCodecContext) {
-        return;
-    }
-
-    sws_scale(
-        m_session->swsContext,
-        frame->data,
-        frame->linesize,
-        0,
-        m_session->videoCodecContext->height,
-        m_session->rgbFrame->data,
-        m_session->rgbFrame->linesize);
-
-    QImage image(
-        reinterpret_cast<const uchar *>(m_session->rgbFrame->data[0]),
-        m_session->videoCodecContext->width,
-        m_session->videoCodecContext->height,
-        m_session->rgbFrame->linesize[0],
-        QImage::Format_RGB888);
-
-    m_videoFrameProvider->updateFrame(image.copy());
-    notifyVideoFrameUpdated();
-
-    if (ptsSeconds > 0.0 && m_playbackSpeed > 0.0f) {
-        static thread_local double lastVideoPts = 0.0;
-        const double frameDelta = ptsSeconds - lastVideoPts;
-        lastVideoPts = ptsSeconds;
-        if (frameDelta > 0.0) {
-            const auto sleepMs = static_cast<int>(std::clamp(frameDelta * 1000.0 / m_playbackSpeed, 0.0, 80.0));
-            if (sleepMs > 0) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(sleepMs));
-            }
-        }
-    }
-}
-
-bool PlayerCore::playAudioFrame(AVFrame *frame, double ptsSeconds)
-{
-    Q_UNUSED(ptsSeconds);
-
-    if (!m_session || !m_session->swrContext || !frame) {
-        return true;
-    }
-
-    const int outputSamples = av_rescale_rnd(
-        swr_get_delay(m_session->swrContext, frame->sample_rate) + frame->nb_samples,
-        kTargetAudioSampleRate,
-        frame->sample_rate,
-        AV_ROUND_UP);
-
-    const int outputBytes = av_samples_get_buffer_size(
-        nullptr,
-        m_session->targetAudioChannels,
-        outputSamples,
-        kTargetAudioSampleFormat,
-        1);
-    if (outputBytes <= 0) {
-        return false;
-    }
-
-    m_session->audioBuffer.resize(outputBytes);
-    uint8_t *outputData[1] = {
-        reinterpret_cast<uint8_t *>(m_session->audioBuffer.data())
-    };
-
-    const int convertedSamples = swr_convert(
-        m_session->swrContext,
-        outputData,
-        outputSamples,
-        const_cast<const uint8_t **>(frame->extended_data),
-        frame->nb_samples);
-    if (convertedSamples < 0) {
-        qWarning().noquote() << "FFmpeg audio resample failed:" << ffmpegErrorString(convertedSamples);
-        return false;
-    }
-
-    const int convertedBytes = av_samples_get_buffer_size(
-        nullptr,
-        m_session->targetAudioChannels,
-        convertedSamples,
-        kTargetAudioSampleFormat,
-        1);
-    if (convertedBytes <= 0) {
-        return false;
-    }
-
-    if (m_muted || m_volume <= 0.0f) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(std::max(1, convertedSamples * 1000 / kTargetAudioSampleRate)));
-        return true;
-    }
-
-    auto *samples = reinterpret_cast<int16_t *>(m_session->audioBuffer.data());
-    const int sampleCount = convertedBytes / static_cast<int>(sizeof(int16_t));
-    const float volume = m_volume;
-    for (int i = 0; i < sampleCount; ++i) {
-        const int scaled = static_cast<int>(std::lround(samples[i] * volume));
-        samples[i] = static_cast<int16_t>(std::clamp(scaled, -32768, 32767));
-    }
-
-#ifdef Q_OS_WIN
-    if (!m_session->waveOut) {
-        return false;
-    }
-
-    WAVEHDR header = {};
-    header.lpData = m_session->audioBuffer.data();
-    header.dwBufferLength = static_cast<DWORD>(convertedBytes);
-
-    MMRESULT prepareResult = waveOutPrepareHeader(m_session->waveOut, &header, sizeof(header));
-    if (prepareResult != MMSYSERR_NOERROR) {
-        return false;
-    }
-
-    MMRESULT writeResult = waveOutWrite(m_session->waveOut, &header, sizeof(header));
-    if (writeResult != MMSYSERR_NOERROR) {
-        waveOutUnprepareHeader(m_session->waveOut, &header, sizeof(header));
-        return false;
-    }
-
-    while ((header.dwFlags & WHDR_DONE) == 0 && !m_session->stopRequested) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-
-    waveOutUnprepareHeader(m_session->waveOut, &header, sizeof(header));
-#else
-    std::this_thread::sleep_for(std::chrono::milliseconds(std::max(1, convertedSamples * 1000 / kTargetAudioSampleRate)));
-#endif
-
-    return true;
-}
-
 void PlayerCore::notifyVideoFrameUpdated()
 {
-    QMetaObject::invokeMethod(this, [this]() {
-        setVideoFrameToken(m_videoFrameToken + 1);
-    }, Qt::QueuedConnection);
+    setVideoFrameToken(m_videoFrameToken + 1);
+}
+
+void PlayerCore::updatePlaybackPosition(qint64 positionMs)
+{
+    setPositionMs(positionMs);
 }
 
 void PlayerCore::setMediaTitle(const QString &mediaTitle)
@@ -1128,3 +1190,5 @@ void PlayerCore::setStatusText(const QString &statusText)
     m_statusText = statusText;
     emit statusTextChanged();
 }
+
+#include "playercore.moc"

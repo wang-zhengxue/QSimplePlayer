@@ -1,9 +1,8 @@
 #pragma once
 
 #include <QImage>
+#include <QMutex>
 #include <QQuickImageProvider>
-
-#include <mutex>
 
 class VideoFrameProvider : public QQuickImageProvider
 {
@@ -18,6 +17,6 @@ public:
 private:
     QImage currentFrame() const;
 
-    mutable std::mutex m_mutex;
+    mutable QMutex m_mutex;
     QImage m_currentFrame;
 };
