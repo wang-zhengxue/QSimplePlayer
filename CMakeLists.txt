@@ -22,6 +22,26 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Quick)
 
 qt_standard_project_setup(REQUIRES 6.8)
 
+set(FFMPEG_ROOT "D:/ffmpeg/ffmpeg-7.0.2-full_build-shared" CACHE PATH "FFmpeg root directory")
+
+if(NOT EXISTS "${FFMPEG_ROOT}/include/libavformat/avformat.h")
+    message(FATAL_ERROR "FFmpeg headers not found under ${FFMPEG_ROOT}/include")
+endif()
+
+if(MINGW)
+    set(FFMPEG_LIBRARIES
+        "${FFMPEG_ROOT}/lib/libavformat.dll.a"
+        "${FFMPEG_ROOT}/lib/libavcodec.dll.a"
+        "${FFMPEG_ROOT}/lib/libavutil.dll.a"
+    )
+else()
+    set(FFMPEG_LIBRARIES
+        "${FFMPEG_ROOT}/lib/avformat.lib"
+        "${FFMPEG_ROOT}/lib/avcodec.lib"
+        "${FFMPEG_ROOT}/lib/avutil.lib"
+    )
+endif()
+
 qt_add_executable(appQSimplePlayer
     main.cpp
     src/player/playerstate.h
@@ -60,10 +80,23 @@ set_target_properties(appQSimplePlayer PROPERTIES
 )
 
 # 让编译器能找到生成的头文件
-target_include_directories(appQSimplePlayer PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/src/common)
+target_include_directories(appQSimplePlayer PRIVATE
+    ${CMAKE_CURRENT_BINARY_DIR}/src/common
+    "${FFMPEG_ROOT}/include"
+)
 
 target_link_libraries(appQSimplePlayer
-    PRIVATE Qt6::Quick
+    PRIVATE
+        Qt6::Quick
+        ${FFMPEG_LIBRARIES}
+)
+
+add_custom_command(TARGET appQSimplePlayer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${FFMPEG_ROOT}/bin/avformat-61.dll"
+        "${FFMPEG_ROOT}/bin/avcodec-61.dll"
+        "${FFMPEG_ROOT}/bin/avutil-59.dll"
+        "$<TARGET_FILE_DIR:appQSimplePlayer>"
 )
 
 install(TARGETS appQSimplePlayer

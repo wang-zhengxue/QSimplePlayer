@@ -1,4 +1,4 @@
-# 更新日志
+# QSimplePlayer 更新日志
 
 本文档记录 QSimplePlayer 项目的所有重要变更。
 
@@ -7,12 +7,28 @@
 
 ## [Unreleased]
 
+### Changed
+- 暂无已归档变更
+
+## [0.1.1] - 2026-06-18
+
 ### Added
-- 集成 FFmpeg 解码库
-- 音频播放核心
-- 视频渲染管线
-- 播放列表支持
-- 音量与速度调节
+- 新增 `PlayerCore`，统一管理媒体标题、副标题、媒体地址、播放状态、状态文案、静音、音量、倍速、播放进度与总时长等属性
+- 新增 `PlayerTypes::PlayerState` 播放状态枚举，供 C++ 与 QML 之间共享状态
+- 新增 `PlaylistItem` 与 `PlaylistModel`，使用 `QAbstractListModel` 提供播放列表数据模型
+- 为 `PlaylistModel` 新增 `title`、`source`、`durationMs` 等角色数据，支持 QML 直接绑定列表内容
+- 为 `PlayerController` 新增播放列表管理接口，支持追加媒体、按索引激活、相对切换、删除条目与清空列表
+- 为播放器页面新增统一的按钮、文字按钮与滑块组件，形成轻量组件化结构
+
+### Changed
+- 将项目版本更新为 `0.1.1`
+- `PlayerController` 从空壳控制器扩展为完整桥接层，向 QML 暴露媒体信息、播放状态、音量、静音、倍速、进度与播放列表
+- `PlayerCore` 补充 `openFileUrl()`、`play()`、`pause()`、`stop()`、`seek()`、`setVolume()`、`setMuted()`、`setPlaybackSpeed()` 与 `clearMedia()` 等控制接口
+- `PlayerCore` 补充错误场景状态反馈，例如无效媒体地址、未打开媒体时触发播放、暂停、停止等情况
+- `PlayerPage.qml` 重写为完整播放器界面，包含顶部信息区、中央预览占位区、底部控制区与播放列表区
+- 页面控制逻辑已接入 `PlayerController`，支持播放、暂停、停止、进度拖动、音量调节、静音切换、倍速切换与播放列表切换
+- 新增紧凑布局适配，在较窄窗口宽度下自动调整播放列表与控制区布局
+- 在 `PlayerController` 中加入示例媒体列表，便于界面联调与交互验证
 
 ## [0.1.0] - 2026-06-08
 
@@ -30,5 +46,6 @@
 - 实现 `PlayerController` C++ 空壳类，为播放器控制接口做准备
 - 添加 `docs/architecture.md` 架构设计文档
 
-[Unreleased]: https://github.com/your-repo/QSimplePlayer/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/your-repo/QSimplePlayer/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/your-repo/QSimplePlayer/releases/tag/v0.1.1
 [0.1.0]: https://github.com/your-repo/QSimplePlayer/releases/tag/v0.1.0
