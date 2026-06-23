@@ -7,7 +7,9 @@
 
 class QThread;
 class VideoFrameProvider;
-class PlaybackWorker;
+class DemuxWorker;
+class DecodeWorker;
+struct PlaybackSession;
 
 // 播放核心负责媒体会话、FFmpeg 资源、后台解码线程以及对 QML 暴露的状态字段。
 class PlayerCore : public QObject
@@ -56,7 +58,9 @@ public:
     void seek(qint64 positionMs);
     void setVolume(float volume);
     void setMuted(bool muted);
-    void setPlaybackSpeed(float playbackSpeed);
+    void setPlaybackSpeed(float playbackSpeed); 
+    void notifyVideoFrameUpdated();
+    void updatePlaybackPosition(qint64 positionMs);
 
 signals:
     void mediaTitleChanged();
@@ -71,11 +75,6 @@ signals:
     void videoFrameTokenChanged();
     void stateChanged();
     void statusTextChanged();
-
-public:
-    struct PlaybackSession;
-    void notifyVideoFrameUpdated();
-    void updatePlaybackPosition(qint64 positionMs);
 
 private:
     bool prepareSession(const QUrl &url, QString *errorMessage = nullptr);
@@ -108,6 +107,14 @@ private:
     PlayerTypes::PlayerState m_state = PlayerTypes::PlayerState::Idle;
     VideoFrameProvider *m_videoFrameProvider = nullptr;
     PlaybackSession *m_session = nullptr;
-    QThread *m_playbackThread = nullptr;
-    PlaybackWorker *m_playbackWorker = nullptr;
+    QThread *m_demuxThread = nullptr;
+    QThread *m_audioDecodeThread = nullptr;
+    QThread *m_videoDecodeThread = nullptr;
+    DemuxWorker *m_demuxWorker = nullptr;
+    DecodeWorker *m_audioDecodeWorker = nullptr;
+    DecodeWorker *m_videoDecodeWorker = nullptr;
+    int m_runningPlaybackWorkers = 0;
+    bool m_demuxReachedEnd = false;
 };
+
+

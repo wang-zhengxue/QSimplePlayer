@@ -56,6 +56,11 @@ endif()
 qt_add_executable(appQSimplePlayer
     main.cpp
     src/player/playerstate.h
+    src/player/ffmpegutils.h src/player/ffmpegutils.cpp
+    src/player/packetqueue.h src/player/packetqueue.cpp
+    src/player/playbacksession.h
+    src/player/demuxworker.h src/player/demuxworker.cpp
+    src/player/decodeworker.h src/player/decodeworker.cpp
     src/player/playercore.h src/player/playercore.cpp
     src/player/playercontroller.h src/player/playercontroller.cpp
     src/video/videoframeprovider.h src/video/videoframeprovider.cpp
