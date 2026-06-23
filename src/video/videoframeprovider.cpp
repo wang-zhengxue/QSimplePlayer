@@ -14,6 +14,7 @@ QImage VideoFrameProvider::requestImage(const QString &, QSize *size, const QSiz
     QImage frame = currentFrame();
 
     if (frame.isNull()) {
+        // 在首帧尚未到达或媒体已清空时，返回占位图，避免 QML 侧出现空白或尺寸抖动。
         const QSize fallbackSize = requestedSize.isValid() ? requestedSize : QSize(1280, 720);
         QImage placeholder(fallbackSize, QImage::Format_RGB32);
         placeholder.fill(QColor(QStringLiteral("#050817")));
@@ -42,6 +43,7 @@ QImage VideoFrameProvider::requestImage(const QString &, QSize *size, const QSiz
 
 void VideoFrameProvider::updateFrame(const QImage &frame)
 {
+    // 这里只保存一张“最新帧”，不做历史缓存，降低内存占用和同步复杂度。
     QMutexLocker lock(&m_mutex);
     m_currentFrame = frame;
 }
@@ -54,6 +56,7 @@ void VideoFrameProvider::clearFrame()
 
 QImage VideoFrameProvider::currentFrame() const
 {
+    // 返回副本可以避免调用方拿到内部共享对象后跨线程继续读写。
     QMutexLocker lock(&m_mutex);
     return m_currentFrame;
 }

@@ -22,6 +22,13 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Quick)
 
 qt_standard_project_setup(REQUIRES 6.8)
 
+# 统一按 UTF-8 解析源码，避免 MinGW 在本地代码页环境下误读中文注释和中文字面量。
+if(MSVC)
+    add_compile_options(/utf-8)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-finput-charset=UTF-8 -fexec-charset=UTF-8)
+endif()
+
 set(FFMPEG_ROOT "D:/ffmpeg/ffmpeg-7.0.2-full_build-shared" CACHE PATH "FFmpeg root directory")
 
 if(NOT EXISTS "${FFMPEG_ROOT}/include/libavformat/avformat.h")

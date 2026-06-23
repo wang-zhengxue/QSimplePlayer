@@ -4,6 +4,7 @@
 #include <QMutex>
 #include <QQuickImageProvider>
 
+// 保存最近一帧解码图像，供 QML 通过 image provider 拉取显示。
 class VideoFrameProvider : public QQuickImageProvider
 {
 public:

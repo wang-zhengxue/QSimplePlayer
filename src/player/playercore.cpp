@@ -1,8 +1,9 @@
-#include "playercore.h"
+﻿#include "playercore.h"
 
 #include "../video/videoframeprovider.h"
 
 #include <QDebug>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -15,6 +16,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <list>
+#include <utility>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -43,9 +46,11 @@ constexpr float kMaxPlaybackSpeed = 4.0f;
 constexpr int kTargetAudioSampleRate = 48000;
 constexpr AVSampleFormat kTargetAudioSampleFormat = AV_SAMPLE_FMT_S16;
 constexpr AVPixelFormat kTargetVideoPixelFormat = AV_PIX_FMT_RGB24;
+constexpr bool kDecodeAudioForTest = true;
 
 QString ffmpegErrorString(int errorCode)
 {
+    // FFmpeg 大多数 API 都通过负数错误码反馈问题，这里统一转成可读文本。
     char buffer[AV_ERROR_MAX_STRING_SIZE] = {};
     av_strerror(errorCode, buffer, sizeof(buffer));
     return QString::fromUtf8(buffer);
@@ -96,6 +101,7 @@ void logStreamInfo(const AVFormatContext *formatContext)
         return;
     }
 
+    // 额外打印每条流的关键信息，方便排查“能打开但没有声音/画面”的问题。
     qInfo().noquote() << "FFmpeg detected" << formatContext->nb_streams << "stream(s).";
     for (unsigned int i = 0; i < formatContext->nb_streams; ++i) {
         const AVStream *stream = formatContext->streams[i];
@@ -138,22 +144,41 @@ void logStreamInfo(const AVFormatContext *formatContext)
 double streamPtsSeconds(const AVFrame *frame, const AVStream *stream)
 {
     if (!frame || !stream) {
-        return 0.0;
+        return -1.0;
     }
 
     const int64_t pts = frame->best_effort_timestamp != AV_NOPTS_VALUE
         ? frame->best_effort_timestamp
         : frame->pts;
     if (pts == AV_NOPTS_VALUE) {
-        return 0.0;
+        return -1.0;
     }
 
     return pts * av_q2d(stream->time_base);
+}
+
+double streamFrameDurationSeconds(const AVFrame *frame, const AVStream *stream)
+{
+    if (frame && frame->duration > 0 && stream) {
+        return frame->duration * av_q2d(stream->time_base);
+    }
+
+    if (stream && stream->avg_frame_rate.num > 0 && stream->avg_frame_rate.den > 0) {
+        return av_q2d(av_inv_q(stream->avg_frame_rate));
+    }
+
+    if (stream && stream->r_frame_rate.num > 0 && stream->r_frame_rate.den > 0) {
+        return av_q2d(av_inv_q(stream->r_frame_rate));
+    }
+
+    return 1.0 / 30.0;
 }
 }
 
 struct PlayerCore::PlaybackSession
 {
+    // PlaybackSession 表示“当前已打开媒体”的全部底层资源。
+    // 只要切换媒体，就整体销毁并重建，避免旧状态残留。
     QString sourcePath;
     AVFormatContext *formatContext = nullptr;
     AVCodecContext *videoCodecContext = nullptr;
@@ -200,18 +225,23 @@ public slots:
             return;
         }
 
+        // 播放线程负责串行读取 demux 后的数据包，并分别送入音频/视频解码链路。
         bool reachedEnd = false;
         double lastVideoPts = 0.0;
+        resetPlaybackClock();
 
         while (!m_session->stopRequested.load()) {
             if (m_session->pauseRequested.load()) {
-                QThread::msleep(20);
+                // 暂停并不销毁线程，只让解码循环短暂休眠，恢复时成本更低。
+                QThread::msleep(300);
                 continue;
             }
 
             if (m_session->seekRequested.exchange(false)) {
+                // seek 由 UI 线程写入目标位置，真正执行放在播放线程里，避免与解码上下文并发冲突。
                 applySeek(m_session->pendingSeekMs.load());
                 lastVideoPts = 0.0;
+                resetPlaybackClock();
             }
 
             const int readResult = av_read_frame(m_session->formatContext, m_session->packet);
@@ -233,6 +263,11 @@ public slots:
                 codecContext = m_session->videoCodecContext;
                 stream = m_session->formatContext->streams[m_session->videoStreamIndex];
             } else if (isAudioPacket) {
+                if (!kDecodeAudioForTest) {
+                    // 临时测试模式：完全跳过音频解码和输出，只观察视频解码/显示是否仍然卡顿。
+                    av_packet_unref(m_session->packet);
+                    continue;
+                }
                 codecContext = m_session->audioCodecContext;
                 stream = m_session->formatContext->streams[m_session->audioStreamIndex];
             } else {
@@ -247,37 +282,27 @@ public slots:
                 continue;
             }
 
-            while (!m_session->stopRequested.load()) {
-                const int receiveResult = avcodec_receive_frame(codecContext, m_session->decodeFrame);
-                if (receiveResult == AVERROR(EAGAIN) || receiveResult == AVERROR_EOF) {
-                    break;
-                }
-                if (receiveResult < 0) {
-                    qWarning().noquote() << "FFmpeg receive frame failed:" << ffmpegErrorString(receiveResult);
-                    break;
-                }
-
-                const double ptsSeconds = streamPtsSeconds(m_session->decodeFrame, stream);
-                const qint64 ptsMs = static_cast<qint64>(ptsSeconds * 1000.0);
-                QMetaObject::invokeMethod(m_playerCore, [playerCore = QPointer<PlayerCore>(m_playerCore), ptsMs]() {
-                    if (playerCore) {
-                        playerCore->updatePlaybackPosition(ptsMs);
-                    }
-                }, Qt::QueuedConnection);
-
-                if (isVideoPacket) {
-                    presentVideoFrame(m_session->decodeFrame, ptsSeconds, lastVideoPts);
-                    lastVideoPts = ptsSeconds;
-                } else if (isAudioPacket) {
-                    if (!playAudioFrame(m_session->decodeFrame)) {
-                        m_session->stopRequested = true;
-                        break;
-                    }
-                }
-
-                av_frame_unref(m_session->decodeFrame);
+            if (!receiveDecodedFrames(codecContext, stream, isVideoPacket, isAudioPacket, lastVideoPts)) {
+                break;
             }
         }
+
+        if (reachedEnd && !m_session->stopRequested.load()) {
+            // demux 到 EOF 后，解码器内部仍可能缓存 B 帧或重排序后的尾帧；
+            // 这里显式送入空包做 drain，确保最后几帧也能走完整的显示与通知链路。
+            if (m_session->videoCodecContext && m_session->videoStreamIndex >= 0) {
+                AVStream *videoStream = m_session->formatContext->streams[m_session->videoStreamIndex];
+                drainDecoder(m_session->videoCodecContext, videoStream, true, false, lastVideoPts);
+            }
+            if (m_session->audioCodecContext && m_session->audioStreamIndex >= 0) {
+                AVStream *audioStream = m_session->formatContext->streams[m_session->audioStreamIndex];
+                drainDecoder(m_session->audioCodecContext, audioStream, false, true, lastVideoPts);
+            }
+        }
+
+#ifdef Q_OS_WIN
+        cleanupAudioBuffers(true);
+#endif
 
         emit finished(reachedEnd);
     }
@@ -286,12 +311,224 @@ signals:
     void finished(bool reachedEnd);
 
 private:
+    bool receiveDecodedFrames(AVCodecContext *codecContext,
+                              AVStream *stream,
+                              bool isVideoPacket,
+                              bool isAudioPacket,
+                              double &lastVideoPts,
+                              bool *decoderExhausted = nullptr)
+    {
+        while (!m_session->stopRequested.load()) {
+            const int receiveResult = avcodec_receive_frame(codecContext, m_session->decodeFrame);
+            if (receiveResult == AVERROR(EAGAIN)) {
+                if (decoderExhausted) {
+                    *decoderExhausted = false;
+                }
+                return true;
+            }
+            if (receiveResult == AVERROR_EOF) {
+                if (decoderExhausted) {
+                    *decoderExhausted = true;
+                }
+                return true;
+            }
+            if (receiveResult < 0) {
+                qWarning().noquote() << "FFmpeg receive frame failed:" << ffmpegErrorString(receiveResult);
+                return false;
+            }
+
+            const bool handled = handleDecodedFrame(m_session->decodeFrame, stream, isVideoPacket, isAudioPacket, lastVideoPts);
+            av_frame_unref(m_session->decodeFrame);
+            if (m_session->seekRequested.load() && !m_session->stopRequested.load()) {
+                return true;
+            }
+            if (!handled) {
+                m_session->stopRequested = true;
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    bool handleDecodedFrame(AVFrame *frame,
+                            AVStream *stream,
+                            bool isVideoPacket,
+                            bool isAudioPacket,
+                            double &lastVideoPts)
+    {
+        double ptsSeconds = streamPtsSeconds(frame, stream);
+
+        if (isVideoPacket) {
+            const double frameDurationSeconds = streamFrameDurationSeconds(frame, stream);
+            if (ptsSeconds < 0.0 || ptsSeconds + 0.0005 < m_nextVideoPtsSeconds) {
+                ptsSeconds = m_nextVideoPtsSeconds;
+            }
+
+            const qint64 ptsMs = static_cast<qint64>(ptsSeconds * 1000.0);
+            if (!waitForVideoPresentation(ptsSeconds)) {
+                return false;
+            }
+
+            // 有音频流时，waveOut 写入会天然按音频设备节奏阻塞，视频帧不再额外等待；
+            // 纯视频媒体才使用视频 PTS 等待。缺失可靠 PTS 时用帧时长兜底推进。
+            QMetaObject::invokeMethod(m_playerCore, [playerCore = QPointer<PlayerCore>(m_playerCore), ptsMs]() {
+                if (playerCore) {
+                    playerCore->updatePlaybackPosition(ptsMs);
+                }
+            }, Qt::QueuedConnection);
+
+            presentVideoFrame(frame, ptsSeconds, lastVideoPts);
+            lastVideoPts = ptsSeconds;
+            m_nextVideoPtsSeconds = ptsSeconds + frameDurationSeconds;
+            return true;
+        }
+
+        const qint64 ptsMs = static_cast<qint64>(ptsSeconds * 1000.0);
+        if (ptsSeconds >= 0.0) {
+            // 音频链路本身会因设备写入或静音休眠而阻塞，因此这里仍沿用原来的位置刷新时机。
+            QMetaObject::invokeMethod(m_playerCore, [playerCore = QPointer<PlayerCore>(m_playerCore), ptsMs]() {
+                if (playerCore) {
+                    playerCore->updatePlaybackPosition(ptsMs);
+                }
+            }, Qt::QueuedConnection);
+        }
+
+        if (isAudioPacket) {
+            return playAudioFrame(frame);
+        }
+
+        return true;
+    }
+
+    bool drainDecoder(AVCodecContext *codecContext,
+                      AVStream *stream,
+                      bool isVideoPacket,
+                      bool isAudioPacket,
+                      double &lastVideoPts)
+    {
+        if (!codecContext || !stream) {
+            return true;
+        }
+
+        const int sendResult = avcodec_send_packet(codecContext, nullptr);
+        if (sendResult < 0 && sendResult != AVERROR_EOF) {
+            qWarning().noquote() << "FFmpeg drain decoder failed:" << ffmpegErrorString(sendResult);
+            return false;
+        }
+
+        bool decoderExhausted = false;
+        while (!m_session->stopRequested.load()) {
+            if (!receiveDecodedFrames(codecContext,
+                                      stream,
+                                      isVideoPacket,
+                                      isAudioPacket,
+                                      lastVideoPts,
+                                      &decoderExhausted)) {
+                return false;
+            }
+            if (decoderExhausted) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    void resetPlaybackClock()
+    {
+        m_playbackClock.invalidate();
+        m_playbackClockBasePtsSeconds = -1.0;
+        m_accumulatedPausedMs = 0;
+        m_pauseStartedElapsedMs = 0;
+        m_pauseAccountingActive = false;
+        m_nextVideoPtsSeconds = 0.0;
+    }
+
+    qint64 playbackElapsedMs()
+    {
+        if (!m_playbackClock.isValid()) {
+            return 0;
+        }
+
+        qint64 elapsedMs = m_playbackClock.elapsed() - m_accumulatedPausedMs;
+        if (m_pauseAccountingActive) {
+            elapsedMs -= (m_playbackClock.elapsed() - m_pauseStartedElapsedMs);
+        }
+        return std::max<qint64>(0, elapsedMs);
+    }
+
+    void updatePauseAccounting()
+    {
+        if (!m_playbackClock.isValid()) {
+            return;
+        }
+
+        if (m_session->pauseRequested.load()) {
+            if (!m_pauseAccountingActive) {
+                m_pauseStartedElapsedMs = m_playbackClock.elapsed();
+                m_pauseAccountingActive = true;
+            }
+            return;
+        }
+
+        if (m_pauseAccountingActive) {
+            m_accumulatedPausedMs += m_playbackClock.elapsed() - m_pauseStartedElapsedMs;
+            m_pauseAccountingActive = false;
+        }
+    }
+
+    bool waitForVideoPresentation(double ptsSeconds)
+    {
+        if (!m_session || ptsSeconds < 0.0) {
+            return true;
+        }
+
+        const float speed = m_playerCore->playbackSpeed();
+        if (speed <= 0.0f) {
+            return true;
+        }
+
+        if (!m_playbackClock.isValid()) {
+            m_playbackClock.start();
+            m_playbackClockBasePtsSeconds = std::max(0.0, ptsSeconds);
+            m_accumulatedPausedMs = 0;
+            m_pauseStartedElapsedMs = 0;
+            m_pauseAccountingActive = false;
+            return true;
+        }
+
+        if (m_playbackClockBasePtsSeconds < 0.0) {
+            m_playbackClockBasePtsSeconds = std::max(0.0, ptsSeconds);
+        }
+
+        const double relativePtsSeconds = std::max(0.0, ptsSeconds - m_playbackClockBasePtsSeconds);
+        const qint64 targetPresentationMs = static_cast<qint64>(relativePtsSeconds * 1000.0 / speed);
+
+        while (!m_session->stopRequested.load()) {
+            if (m_session->seekRequested.load()) {
+                return false;
+            }
+
+            updatePauseAccounting();
+            const qint64 remainingMs = targetPresentationMs - playbackElapsedMs();
+            if (remainingMs <= 0) {
+                return true;
+            }
+
+            QThread::msleep(static_cast<unsigned long>(std::min<qint64>(remainingMs, 10)));
+        }
+
+        return false;
+    }
+
     void applySeek(qint64 positionMs)
     {
         if (!m_session || !m_session->formatContext) {
             return;
         }
 
+        // seek 后必须清空编解码器内部缓存，否则旧帧可能在跳转后继续被吐出来。
         const int64_t seekTarget = positionMs * (AV_TIME_BASE / 1000);
         av_seek_frame(m_session->formatContext, -1, seekTarget, AVSEEK_FLAG_BACKWARD);
 
@@ -309,6 +546,7 @@ private:
             return;
         }
 
+        // 解码出的原始像素格式不一定适合 QImage 直接显示，因此先统一转换成 RGB24。
         sws_scale(
             m_session->swsContext,
             frame->data,
@@ -332,23 +570,59 @@ private:
             }
         }, Qt::QueuedConnection);
 
-        if (ptsSeconds > 0.0 && m_playerCore->playbackSpeed() > 0.0f) {
-            const double frameDelta = ptsSeconds - lastVideoPts;
-            if (frameDelta > 0.0) {
-                const auto sleepMs = static_cast<int>(std::clamp(frameDelta * 1000.0 / m_playerCore->playbackSpeed(), 0.0, 80.0));
-                if (sleepMs > 0) {
-                    QThread::msleep(static_cast<unsigned long>(sleepMs));
-                }
-            }
-        }
+        Q_UNUSED(ptsSeconds)
+        Q_UNUSED(lastVideoPts)
     }
 
+#ifdef Q_OS_WIN
+    struct PendingAudioBuffer
+    {
+        QByteArray data;
+        WAVEHDR header = {};
+        int sampleCount = 0;
+        bool prepared = false;
+    };
+
+    int queuedAudioMs() const
+    {
+        int queuedSamples = 0;
+        for (const PendingAudioBuffer &buffer : m_pendingAudioBuffers) {
+            queuedSamples += buffer.sampleCount;
+        }
+        return queuedSamples * 1000 / kTargetAudioSampleRate;
+    }
+
+    void cleanupAudioBuffers(bool force)
+    {
+        if (!m_session || !m_session->waveOut) {
+            m_pendingAudioBuffers.clear();
+            return;
+        }
+
+        if (force && !m_pendingAudioBuffers.empty()) {
+            waveOutReset(m_session->waveOut);
+        }
+
+        for (auto it = m_pendingAudioBuffers.begin(); it != m_pendingAudioBuffers.end();) {
+            if (!force && (it->header.dwFlags & WHDR_DONE) == 0) {
+                ++it;
+                continue;
+            }
+
+            if (it->prepared) {
+                waveOutUnprepareHeader(m_session->waveOut, &it->header, sizeof(it->header));
+            }
+            it = m_pendingAudioBuffers.erase(it);
+        }
+    }
+#endif
     bool playAudioFrame(AVFrame *frame)
     {
         if (!m_session || !m_session->swrContext || !frame) {
             return true;
         }
 
+        // 统一把音频重采样到固定输出格式，降低不同媒体参数对后续输出设备的影响。
         const int outputSamples = av_rescale_rnd(
             swr_get_delay(m_session->swrContext, frame->sample_rate) + frame->nb_samples,
             kTargetAudioSampleRate,
@@ -392,10 +666,12 @@ private:
         }
 
         if (m_playerCore->muted() || m_playerCore->volume() <= 0.0f) {
+            // 静音时仍然按音频时长休眠，保证音视频时间线继续推进，而不是“解码跑飞”。
             QThread::msleep(static_cast<unsigned long>(std::max(1, convertedSamples * 1000 / kTargetAudioSampleRate)));
             return true;
         }
 
+        // 当前实现直接在 PCM 样本上做线性缩放，逻辑简单，也便于后续替换成更细致的混音方案。
         auto *samples = reinterpret_cast<int16_t *>(m_session->audioBuffer.data());
         const int sampleCount = convertedBytes / static_cast<int>(sizeof(int16_t));
         const float volume = m_playerCore->volume();
@@ -409,36 +685,34 @@ private:
             return false;
         }
 
-        WAVEHDR header = {};
-        header.lpData = m_session->audioBuffer.data();
-        header.dwBufferLength = static_cast<DWORD>(convertedBytes);
+        cleanupAudioBuffers(false);
+        if (queuedAudioMs() > kMaxQueuedAudioMs) {
+            // 当前播放 worker 同时负责视频解码，音频队列过满时不能在这里等待，
+            // 否则视频包会被音频输出阻塞而出现画面卡顿。先丢掉过量音频帧，保证画面连续。
+            return true;
+        }
 
-        MMRESULT prepareResult = waveOutPrepareHeader(m_session->waveOut, &header, sizeof(header));
+        m_pendingAudioBuffers.emplace_back();
+        PendingAudioBuffer &pendingBuffer = m_pendingAudioBuffers.back();
+        pendingBuffer.data = m_session->audioBuffer.left(convertedBytes);
+        pendingBuffer.sampleCount = convertedSamples;
+        pendingBuffer.header.lpData = pendingBuffer.data.data();
+        pendingBuffer.header.dwBufferLength = static_cast<DWORD>(pendingBuffer.data.size());
+
+        MMRESULT prepareResult = waveOutPrepareHeader(m_session->waveOut, &pendingBuffer.header, sizeof(pendingBuffer.header));
         if (prepareResult != MMSYSERR_NOERROR) {
+            m_pendingAudioBuffers.pop_back();
             return false;
         }
+        pendingBuffer.prepared = true;
 
-        MMRESULT writeResult = waveOutWrite(m_session->waveOut, &header, sizeof(header));
+        MMRESULT writeResult = waveOutWrite(m_session->waveOut, &pendingBuffer.header, sizeof(pendingBuffer.header));
         if (writeResult != MMSYSERR_NOERROR) {
-            waveOutUnprepareHeader(m_session->waveOut, &header, sizeof(header));
+            waveOutUnprepareHeader(m_session->waveOut, &pendingBuffer.header, sizeof(pendingBuffer.header));
+            m_pendingAudioBuffers.pop_back();
             return false;
         }
-
-        while ((header.dwFlags & WHDR_DONE) == 0 && !m_session->stopRequested.load()) {
-            QThread::msleep(2);
-        }
-
-        // 停止播放时不能在缓冲区仍由 waveOut 持有时直接反准备，
-        // 否则很容易在底层音频驱动里触发非法访问。
-        // 这里先主动 reset 设备，让当前缓冲区回到已完成状态，再执行 unprepare。
-        if ((header.dwFlags & WHDR_DONE) == 0) {
-            waveOutReset(m_session->waveOut);
-            while ((header.dwFlags & WHDR_DONE) == 0) {
-                QThread::msleep(1);
-            }
-        }
-
-        waveOutUnprepareHeader(m_session->waveOut, &header, sizeof(header));
+        cleanupAudioBuffers(false);
 #else
         QThread::msleep(static_cast<unsigned long>(std::max(1, convertedSamples * 1000 / kTargetAudioSampleRate)));
 #endif
@@ -449,6 +723,16 @@ private:
     QPointer<PlayerCore> m_playerCore;
     PlayerCore::PlaybackSession *m_session = nullptr;
     VideoFrameProvider *m_videoFrameProvider = nullptr;
+    QElapsedTimer m_playbackClock;
+    double m_playbackClockBasePtsSeconds = -1.0;
+    qint64 m_accumulatedPausedMs = 0;
+    qint64 m_pauseStartedElapsedMs = 0;
+    bool m_pauseAccountingActive = false;
+    double m_nextVideoPtsSeconds = 0.0;
+#ifdef Q_OS_WIN
+    static constexpr int kMaxQueuedAudioMs = 240;
+    std::list<PendingAudioBuffer> m_pendingAudioBuffers;
+#endif
 };
 
 PlayerCore::PlayerCore(QObject *parent)
@@ -562,6 +846,7 @@ void PlayerCore::setVideoFrameProvider(VideoFrameProvider *videoFrameProvider)
 
 bool PlayerCore::prepareSession(const QUrl &url, QString *errorMessage)
 {
+    // 每次重新打开媒体前，先确保旧会话已完全释放。
     closeSession();
     m_session = new PlaybackSession;
 
@@ -604,6 +889,7 @@ bool PlayerCore::prepareSession(const QUrl &url, QString *errorMessage)
             return true;
         }
 
+        // 这里按流分别建立 codec context，便于后续视频和音频独立解码/清空缓存。
         AVStream *stream = m_session->formatContext->streams[streamIndex];
         const AVCodec *codec = avcodec_find_decoder(stream->codecpar->codec_id);
         if (!codec) {
@@ -644,7 +930,7 @@ bool PlayerCore::prepareSession(const QUrl &url, QString *errorMessage)
         return false;
     }
 
-    if (!openCodec(m_session->audioStreamIndex, &m_session->audioCodecContext)) {
+    if (kDecodeAudioForTest && !openCodec(m_session->audioStreamIndex, &m_session->audioCodecContext)) {
         return false;
     }
 
@@ -659,6 +945,7 @@ bool PlayerCore::prepareSession(const QUrl &url, QString *errorMessage)
     }
 
     if (m_session->videoCodecContext) {
+        // 视频链路准备 RGB 输出缓冲区，后续每帧解码后可直接转成 QImage。
         m_session->swsContext = sws_getContext(
             m_session->videoCodecContext->width,
             m_session->videoCodecContext->height,
@@ -702,6 +989,7 @@ bool PlayerCore::prepareSession(const QUrl &url, QString *errorMessage)
     }
 
     if (m_session->audioCodecContext) {
+        // 音频链路统一转为 16-bit PCM，便于直接交给系统音频输出。
         const int targetChannels = m_session->audioCodecContext->ch_layout.nb_channels > 0
             ? m_session->audioCodecContext->ch_layout.nb_channels
             : 2;
@@ -766,6 +1054,7 @@ void PlayerCore::closeSession()
         return;
     }
 
+    // 释放顺序尽量遵循“先外设/句柄，再 FFmpeg 对象，再会话壳体”，避免悬垂引用。
 #ifdef Q_OS_WIN
     if (m_session->waveOut) {
         waveOutReset(m_session->waveOut);
@@ -809,6 +1098,7 @@ void PlayerCore::stopPlaybackThread()
         return;
     }
 
+    // 先发停止标记，再等待线程退出，确保后台不再访问即将释放的会话资源。
     m_session->stopRequested = true;
     m_session->pauseRequested = false;
 
@@ -828,6 +1118,7 @@ void PlayerCore::startPlaybackThread()
         return;
     }
 
+    // 开播时重置所有线程控制标志，避免沿用上一次暂停或 seek 请求。
     m_session->stopRequested = false;
     m_session->pauseRequested = false;
     m_session->seekRequested = false;
@@ -838,6 +1129,7 @@ void PlayerCore::startPlaybackThread()
 
     connect(m_playbackThread, &QThread::started, m_playbackWorker, &PlaybackWorker::run);
     connect(m_playbackWorker, &PlaybackWorker::finished, this, [this](bool reachedEnd) {
+        // 后台线程结束时统一在主线程收口播放器状态，区分自然播完和中途停止两种场景。
         if (reachedEnd) {
             setPlaying(false);
             setState(PlayerTypes::PlayerState::Ended);
@@ -870,6 +1162,7 @@ void PlayerCore::openFileUrl(const QUrl &url)
         return;
     }
 
+    // 先准备 UI 兜底文案。即使媒体最终打开失败，界面也能显示明确的来源信息。
     const QString displaySource = url.toString(QUrl::PreferLocalFile);
     const QFileInfo fileInfo(url.toLocalFile());
     const QString fallbackTitle = fileInfo.fileName().isEmpty() ? displaySource : fileInfo.fileName();
@@ -888,6 +1181,7 @@ void PlayerCore::openFileUrl(const QUrl &url)
 
     stopPlaybackThread();
 
+    // 打开流程先进入 Opening，等 prepareSession 完整成功后再切回可播放状态。
     setState(PlayerTypes::PlayerState::Opening);
     setStatusText(tr("正在读取媒体信息"));
 
@@ -937,6 +1231,7 @@ void PlayerCore::openFileUrl(const QUrl &url)
     setState(PlayerTypes::PlayerState::Stopped);
 
     if (m_videoFrameProvider) {
+        // 重新打开媒体时先清空上一条媒体的最后一帧，避免 UI 短暂显示旧画面。
         m_videoFrameProvider->clearFrame();
         notifyVideoFrameUpdated();
     }
@@ -953,6 +1248,7 @@ void PlayerCore::clearMedia()
     closeSession();
 
     if (m_videoFrameProvider) {
+        // clearMedia 代表回到“没有任何媒体”的初始态，因此预览画面也一并清掉。
         m_videoFrameProvider->clearFrame();
         notifyVideoFrameUpdated();
     }
@@ -976,6 +1272,7 @@ void PlayerCore::play()
     }
 
     if (m_playbackThread) {
+        // 已有线程时说明当前只是暂停恢复，不必重建解码线程。
         m_session->pauseRequested = false;
     } else {
         startPlaybackThread();
@@ -1009,6 +1306,7 @@ void PlayerCore::stop()
     }
 
     stopPlaybackThread();
+    // stop 不是 clear：媒体仍然保留，只是回到起点，方便用户再次播放。
     seekSession(0);
 
     if (m_videoFrameProvider) {
@@ -1038,6 +1336,7 @@ void PlayerCore::seek(qint64 positionMs)
         return;
     }
 
+    // UI 线程只记录 seek 意图；真正操作 FFmpeg 上下文由播放线程串行消费。
     m_session->pendingSeekMs = positionMs;
     m_session->seekRequested = true;
 }
@@ -1093,6 +1392,8 @@ void PlayerCore::seekSession(qint64 positionMs)
 
 void PlayerCore::notifyVideoFrameUpdated()
 {
+    // QML Image 对 image provider 的同一路径有缓存倾向，
+    // 通过变更 token 拼接到 URL 上，可以强制界面重新请求最新帧。
     setVideoFrameToken(m_videoFrameToken + 1);
 }
 
@@ -1192,3 +1493,20 @@ void PlayerCore::setStatusText(const QString &statusText)
 }
 
 #include "playercore.moc"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

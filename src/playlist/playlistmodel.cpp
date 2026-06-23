@@ -82,6 +82,7 @@ int PlaylistModel::appendItem(const PlaylistItem &item)
 {
     const int existingIndex = indexOfUrl(item.url);
     if (existingIndex >= 0) {
+        // 同一路径只保留一份，避免 UI 列表和“当前项”逻辑出现重复项歧义。
         return existingIndex;
     }
 
@@ -143,8 +144,10 @@ bool PlaylistModel::removeAt(int index)
     if (m_items.isEmpty()) {
         setCurrentIndex(-1);
     } else if (m_currentIndex == index) {
+        // 删除当前项后，尽量把选择落在原位置；如果删的是最后一项，就退到新的末尾。
         setCurrentIndex(qMin(index, m_items.size() - 1));
     } else if (m_currentIndex > index) {
+        // 删除当前项之前的元素会导致后续索引左移，currentIndex 需要同步回退。
         setCurrentIndex(m_currentIndex - 1);
     }
 
@@ -157,6 +160,7 @@ void PlaylistModel::clear()
         return;
     }
 
+    // reset model 比逐项 remove 更适合“整表清空”，QML 侧也能更稳定地接收一次性刷新。
     beginResetModel();
     m_items.clear();
     m_currentIndex = -1;

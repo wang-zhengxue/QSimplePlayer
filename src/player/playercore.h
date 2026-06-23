@@ -9,6 +9,7 @@ class QThread;
 class VideoFrameProvider;
 class PlaybackWorker;
 
+// 播放核心负责媒体会话、FFmpeg 资源、后台解码线程以及对 QML 暴露的状态字段。
 class PlayerCore : public QObject
 {
     Q_OBJECT
@@ -77,7 +78,6 @@ public:
     void updatePlaybackPosition(qint64 positionMs);
 
 private:
-
     bool prepareSession(const QUrl &url, QString *errorMessage = nullptr);
     void closeSession();
     void stopPlaybackThread();

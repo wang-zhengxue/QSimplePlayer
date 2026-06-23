@@ -5,6 +5,7 @@
 
 #include "playlistitem.h"
 
+// 既作为 QML 列表模型，又负责维护当前播放项索引。
 class PlaylistModel : public QAbstractListModel
 {
     Q_OBJECT

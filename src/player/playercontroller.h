@@ -9,6 +9,7 @@ class PlayerCore;
 class PlaylistModel;
 class VideoFrameProvider;
 
+// 给 QML 暴露的门面对象，统一转发播放控制、状态和播放列表数据。
 class PlayerController : public QObject
 {
     Q_OBJECT

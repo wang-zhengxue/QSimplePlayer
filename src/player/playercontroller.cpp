@@ -9,6 +9,8 @@ PlayerController::PlayerController(QObject *parent)
     , m_playerCore(new PlayerCore(this))
     , m_playlistModel(new PlaylistModel(this))
 {
+    // 这里把 PlayerCore 的状态信号原样转发给控制器。
+    // QML 只绑定 PlayerController，即可收到来自底层播放核心的全部状态变化。
     QObject::connect(m_playerCore, &PlayerCore::mediaTitleChanged, this, &PlayerController::mediaTitleChanged);
     QObject::connect(m_playerCore, &PlayerCore::mediaSubtitleChanged, this, &PlayerController::mediaSubtitleChanged);
     QObject::connect(m_playerCore, &PlayerCore::mediaSourceChanged, this, &PlayerController::mediaSourceChanged);
@@ -22,11 +24,6 @@ PlayerController::PlayerController(QObject *parent)
     QObject::connect(m_playerCore, &PlayerCore::stateChanged, this, &PlayerController::stateChanged);
     QObject::connect(m_playerCore, &PlayerCore::statusTextChanged, this, &PlayerController::statusTextChanged);
     QObject::connect(m_playlistModel, &PlaylistModel::currentIndexChanged, this, &PlayerController::playlistCurrentIndexChanged);
-
-    m_playlistModel->appendUrl(QUrl(QStringLiteral("file:///media/sample-01.mp4")), 198000);
-    m_playlistModel->appendUrl(QUrl(QStringLiteral("file:///media/sample-02.mp4")), 246000);
-    m_playlistModel->appendUrl(QUrl(QStringLiteral("file:///media/sample-03.mp4")), 133000);
-    m_playlistModel->appendUrl(QUrl(QStringLiteral("file:///media/sample-04.mp4")), 301000);
 }
 
 PlayerController::~PlayerController() = default;
@@ -117,6 +114,7 @@ void PlayerController::openFileUrl(const QUrl &url)
         return;
     }
 
+    // 打开媒体前先把它同步进播放列表，并尽量复用已有条目，避免重复追加同一路径。
     const int existingIndex = m_playlistModel->indexOfUrl(url);
     const int playlistIndex = existingIndex >= 0 ? existingIndex : m_playlistModel->appendUrl(url);
     if (playlistIndex >= 0) {
@@ -180,6 +178,8 @@ void PlayerController::activatePlaylistIndex(int index)
         return;
     }
 
+    // 切歌时先更新列表选中项，再走 openFileUrl 触发新的会话准备，
+    // 最后把当前的速度、音量和静音状态重新施加到新会话上，保持 UI 体验连续。
     m_playlistModel->setCurrentIndex(index);
     const PlaylistItem item = m_playlistModel->itemAt(index);
     openFileUrl(item.url);
@@ -194,6 +194,7 @@ void PlayerController::activateRelativePlaylist(int offset)
         return;
     }
 
+    // 通过取模实现循环切换：上一首/下一首在列表首尾都不会越界。
     const int currentIndex = m_playlistModel->currentIndex();
     const int nextIndex = currentIndex < 0 ? 0 : (currentIndex + offset + m_playlistModel->count()) % m_playlistModel->count();
     activatePlaylistIndex(nextIndex);
@@ -205,6 +206,7 @@ bool PlayerController::removePlaylistIndex(int index)
         return false;
     }
 
+    // 删除当前曲目时，需要在模型完成索引重排后决定是否自动切到新的 currentIndex。
     const bool removingCurrent = index == m_playlistModel->currentIndex();
     const bool removed = m_playlistModel->removeAt(index);
     if (!removed) {
@@ -212,6 +214,7 @@ bool PlayerController::removePlaylistIndex(int index)
     }
 
     if (m_playlistModel->count() <= 0) {
+        // 列表清空后，播放器也必须同步回到“无媒体”状态，避免 UI 还保留旧信息。
         m_playerCore->clearMedia();
         return true;
     }
@@ -220,6 +223,7 @@ bool PlayerController::removePlaylistIndex(int index)
         const int newCurrentIndex = m_playlistModel->currentIndex();
         if (newCurrentIndex >= 0) {
             const PlaylistItem item = m_playlistModel->itemAt(newCurrentIndex);
+            // 这里重新打开新的当前项，让播放核心与列表选择保持一致。
             openFileUrl(item.url);
         }
     }

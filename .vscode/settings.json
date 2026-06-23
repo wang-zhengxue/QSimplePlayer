@@ -15,5 +15,6 @@
     "cmake.configureArgs": [
         "-DCMAKE_PREFIX_PATH=D:/Qt/6.8.3/mingw_64"
     ],
-    "python-envs.defaultEnvManager": "ms-python.python:system"
+    "python-envs.defaultEnvManager": "ms-python.python:system",
+    "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools"
 }
