@@ -5,6 +5,7 @@
 
 #include <atomic>
 
+class AudioOutput;
 class PacketQueue;
 
 struct AVFormatContext;
@@ -13,9 +14,6 @@ struct SwsContext;
 struct SwrContext;
 struct AVFrame;
 
-#ifdef Q_OS_WIN
-#include <windows.h>
-#endif
 
 struct PlaybackSession
 {
@@ -41,7 +39,5 @@ struct PlaybackSession
     PacketQueue *audioPacketQueue = nullptr;
     PacketQueue *videoPacketQueue = nullptr;
 
-#ifdef Q_OS_WIN
-    HWAVEOUT waveOut = nullptr;
-#endif
+    AudioOutput *audioOutput = nullptr;
 };

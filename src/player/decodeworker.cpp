@@ -1,5 +1,6 @@
 #include "decodeworker.h"
 
+#include "audiooutput.h"
 #include "ffmpegutils.h"
 #include "packetqueue.h"
 #include "playbacksession.h"
@@ -72,9 +73,8 @@ void DecodeWorker::run()
         if (popResult == PacketQueue::PopResult::Flush) {
             avcodec_flush_buffers(codecContext());
             m_observedSeekSerial = m_session->seekSerial.load();
-#ifdef Q_OS_WIN
-            if (isAudio()) {
-                cleanupAudioBuffers(true);
+            if (isAudio() && m_session->audioOutput) {
+                m_session->audioOutput->reset();
                 if (m_session->swrContext) {
                     swr_close(m_session->swrContext);
                     const int reinitResult = swr_init(m_session->swrContext);
@@ -83,7 +83,6 @@ void DecodeWorker::run()
                     }
                 }
             }
-#endif
             m_session->audioClockMs = -1;
             resetPlaybackClock();
             continue;
@@ -102,11 +101,9 @@ void DecodeWorker::run()
         }
     }
 
-#ifdef Q_OS_WIN
-    if (isAudio()) {
-        cleanupAudioBuffers(true);
+    if (isAudio() && m_session->audioOutput) {
+        m_session->audioOutput->reset();
     }
-#endif
     if (m_decodeFrame) {
         av_frame_free(&m_decodeFrame);
     }
@@ -357,41 +354,6 @@ void DecodeWorker::presentVideoFrame(const AVFrame *frame)
     }, Qt::QueuedConnection);
 }
 
-#ifdef Q_OS_WIN
-int DecodeWorker::queuedAudioMs() const
-{
-    int queuedSamples = 0;
-    for (const PendingAudioBuffer &buffer : m_pendingAudioBuffers) {
-        queuedSamples += buffer.sampleCount;
-    }
-    return queuedSamples * 1000 / kTargetAudioSampleRate;
-}
-
-void DecodeWorker::cleanupAudioBuffers(bool force)
-{
-    if (!m_session || !m_session->waveOut) {
-        m_pendingAudioBuffers.clear();
-        return;
-    }
-
-    if (force && !m_pendingAudioBuffers.empty()) {
-        waveOutReset(m_session->waveOut);
-    }
-
-    for (auto it = m_pendingAudioBuffers.begin(); it != m_pendingAudioBuffers.end();) {
-        if (!force && (it->header.dwFlags & WHDR_DONE) == 0) {
-            ++it;
-            continue;
-        }
-
-        if (it->prepared) {
-            waveOutUnprepareHeader(m_session->waveOut, &it->header, sizeof(it->header));
-        }
-        it = m_pendingAudioBuffers.erase(it);
-    }
-}
-#endif
-
 bool DecodeWorker::playAudioFrame(AVFrame *frame, qint64 ptsMs)
 {
     if (!m_session || !m_session->swrContext || !frame) {
@@ -464,44 +426,26 @@ bool DecodeWorker::playAudioFrame(AVFrame *frame, qint64 ptsMs)
         samples[i] = static_cast<int16_t>(std::clamp(scaled, -32768, 32767));
     }
 
-#ifdef Q_OS_WIN
-    if (!m_session->waveOut) {
+    if (!m_session->audioOutput || !m_session->audioOutput->isOpen()) {
         return false;
     }
 
-    cleanupAudioBuffers(false);
-    while (!m_session->stopRequested.load() && !m_session->seekRequested.load() && m_session->seekSerial.load() == m_observedSeekSerial && queuedAudioMs() > kMaxQueuedAudioMs) {
-        cleanupAudioBuffers(false);
+    m_session->audioOutput->cleanupProcessedBuffers();
+    while (!m_session->stopRequested.load() && !m_session->seekRequested.load() && m_session->seekSerial.load() == m_observedSeekSerial && m_session->audioOutput->queuedAudioMs() > kMaxQueuedAudioMs) {
+        m_session->audioOutput->cleanupProcessedBuffers();
         QThread::msleep(5);
     }
 
     if (m_session->stopRequested.load() || m_session->seekRequested.load() || m_session->seekSerial.load() != m_observedSeekSerial) {
-        cleanupAudioBuffers(false);
+        m_session->audioOutput->cleanupProcessedBuffers();
         return true;
     }
 
-    m_pendingAudioBuffers.emplace_back();
-    PendingAudioBuffer &pendingBuffer = m_pendingAudioBuffers.back();
-    pendingBuffer.data = m_audioBuffer.left(convertedBytes);
-    pendingBuffer.sampleCount = convertedSamples;
-    pendingBuffer.header.lpData = pendingBuffer.data.data();
-    pendingBuffer.header.dwBufferLength = static_cast<DWORD>(pendingBuffer.data.size());
-    // 将内存缓冲区注册到音频设备驱动，使其可以被播放
-    MMRESULT prepareResult = waveOutPrepareHeader(m_session->waveOut, &pendingBuffer.header, sizeof(pendingBuffer.header));
-    if (prepareResult != MMSYSERR_NOERROR) {
-        m_pendingAudioBuffers.pop_back();
+    if (!m_session->audioOutput->enqueueBuffer(m_audioBuffer.left(convertedBytes), convertedSamples)) {
         return false;
     }
-    pendingBuffer.prepared = true;
-    // 将音频缓冲区提交到播放队列，实际触发音频数据的播放
-    MMRESULT writeResult = waveOutWrite(m_session->waveOut, &pendingBuffer.header, sizeof(pendingBuffer.header));
-    if (writeResult != MMSYSERR_NOERROR) {
-        waveOutUnprepareHeader(m_session->waveOut, &pendingBuffer.header, sizeof(pendingBuffer.header));
-        m_pendingAudioBuffers.pop_back();
-        return false;
-    }
-    cleanupAudioBuffers(false);
-    const int queuedAfterWriteMs = queuedAudioMs();
+    m_session->audioOutput->cleanupProcessedBuffers();
+    const int queuedAfterWriteMs = m_session->audioOutput->queuedAudioMs();
     if (ptsMs >= 0) {
         const qint64 audiblePositionMs = std::max<qint64>(0, ptsMs + frameDurationMs - queuedAfterWriteMs);
         m_session->audioClockMs = audiblePositionMs;
@@ -511,18 +455,6 @@ bool DecodeWorker::playAudioFrame(AVFrame *frame, qint64 ptsMs)
             }
         }, Qt::QueuedConnection);
     }
-#else
-    if (ptsMs >= 0) {
-        const qint64 audiblePositionMs = std::max<qint64>(0, ptsMs);
-        m_session->audioClockMs = audiblePositionMs;
-        QMetaObject::invokeMethod(m_playerCore, [playerCore = QPointer<PlayerCore>(m_playerCore), audiblePositionMs]() {
-            if (playerCore) {
-                playerCore->updatePlaybackPosition(audiblePositionMs);
-            }
-        }, Qt::QueuedConnection);
-    }
-    QThread::msleep(static_cast<unsigned long>(frameDurationMs));
-#endif
 
     return true;
 }

@@ -5,12 +5,6 @@
 #include <QObject>
 #include <QPointer>
 
-#include <list>
-
-#ifdef Q_OS_WIN
-#include <windows.h>
-#endif
-
 class PlayerCore;
 class VideoFrameProvider;
 class PacketQueue;
@@ -52,19 +46,6 @@ private:
     void presentVideoFrame(const AVFrame *frame);
     bool playAudioFrame(AVFrame *frame, qint64 ptsMs);
 
-#ifdef Q_OS_WIN
-    struct PendingAudioBuffer
-    {
-        QByteArray data;
-        WAVEHDR header = {};
-        int sampleCount = 0;
-        bool prepared = false;
-    };
-
-    int queuedAudioMs() const;
-    void cleanupAudioBuffers(bool force);
-#endif
-
     QPointer<PlayerCore> m_playerCore;
     PlaybackSession *m_session = nullptr;
     VideoFrameProvider *m_videoFrameProvider = nullptr;
@@ -80,8 +61,5 @@ private:
     double m_nextVideoPtsSeconds = 0.0;
     bool m_reachedEnd = false;
 
-#ifdef Q_OS_WIN
     static constexpr int kMaxQueuedAudioMs = 240;
-    std::list<PendingAudioBuffer> m_pendingAudioBuffers;
-#endif
 };

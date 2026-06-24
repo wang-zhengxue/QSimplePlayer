@@ -1,5 +1,6 @@
 #include "playercore.h"
 
+#include "audiooutput.h"
 #include "decodeworker.h"
 #include "demuxworker.h"
 #include "ffmpegutils.h"
@@ -16,11 +17,6 @@
 
 #include <algorithm>
 
-#ifdef Q_OS_WIN
-#include <windows.h>
-#include <mmsystem.h>
-#pragma comment(lib, "winmm.lib")
-#endif
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -326,24 +322,10 @@ bool PlayerCore::prepareSession(const QUrl &url, QString *errorMessage)
             return false;
         }
 
-#ifdef Q_OS_WIN
-        WAVEFORMATEX waveFormat = {};
-        waveFormat.wFormatTag = WAVE_FORMAT_PCM;
-        waveFormat.nChannels = static_cast<WORD>(m_session->targetAudioChannels);
-        waveFormat.nSamplesPerSec = kTargetAudioSampleRate;
-        waveFormat.wBitsPerSample = 16;
-        waveFormat.nBlockAlign = static_cast<WORD>(waveFormat.nChannels * waveFormat.wBitsPerSample / 8);
-        waveFormat.nAvgBytesPerSec = waveFormat.nSamplesPerSec * waveFormat.nBlockAlign;
-        waveFormat.cbSize = 0;
-
-        const MMRESULT waveResult = waveOutOpen(&m_session->waveOut, WAVE_MAPPER, &waveFormat, 0, 0, CALLBACK_NULL);
-        if (waveResult != MMSYSERR_NOERROR) {
-            if (errorMessage) {
-                *errorMessage = tr("音频输出设备打开失败");
-            }
+        m_session->audioOutput = new AudioOutput;
+        if (!m_session->audioOutput->open(m_session->targetAudioChannels, kTargetAudioSampleRate, errorMessage)) {
             return false;
         }
-#endif
     }
 
     return true;
@@ -356,13 +338,11 @@ void PlayerCore::closeSession()
     }
 
     // 释放顺序尽量遵循“先外设/句柄，再 FFmpeg 对象，再会话壳体”，避免悬垂引用。
-#ifdef Q_OS_WIN
-    if (m_session->waveOut) {
-        waveOutReset(m_session->waveOut);
-        waveOutClose(m_session->waveOut);
-        m_session->waveOut = nullptr;
+    if (m_session->audioOutput) {
+        m_session->audioOutput->close();
+        delete m_session->audioOutput;
+        m_session->audioOutput = nullptr;
     }
-#endif
     delete m_session->audioPacketQueue;
     m_session->audioPacketQueue = nullptr;
     delete m_session->videoPacketQueue;
