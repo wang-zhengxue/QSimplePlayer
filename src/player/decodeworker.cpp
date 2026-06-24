@@ -54,6 +54,7 @@ void DecodeWorker::run()
 
     bool reachedEnd = false;
     bool failed = false;
+    m_observedSeekSerial = m_session->seekSerial.load();
     resetPlaybackClock();
 
     while (!m_session->stopRequested.load()) {
@@ -70,6 +71,20 @@ void DecodeWorker::run()
         }
         if (popResult == PacketQueue::PopResult::Flush) {
             avcodec_flush_buffers(codecContext());
+            m_observedSeekSerial = m_session->seekSerial.load();
+#ifdef Q_OS_WIN
+            if (isAudio()) {
+                cleanupAudioBuffers(true);
+                if (m_session->swrContext) {
+                    swr_close(m_session->swrContext);
+                    const int reinitResult = swr_init(m_session->swrContext);
+                    if (reinitResult < 0) {
+                        qWarning().noquote() << "FFmpeg audio resampler reset failed:" << ffmpegErrorString(reinitResult);
+                    }
+                }
+            }
+#endif
+            m_session->audioClockMs = -1;
             resetPlaybackClock();
             continue;
         }
@@ -151,7 +166,7 @@ bool DecodeWorker::receiveDecodedFrames(bool draining, bool *decoderExhausted)
         const bool handled = handleDecodedFrame(m_decodeFrame);
         av_frame_unref(m_decodeFrame);
         if (!handled) {
-            return draining || m_session->seekRequested.load();
+            return draining || m_session->seekRequested.load() || m_session->seekSerial.load() != m_observedSeekSerial;
         }
     }
 
@@ -194,11 +209,13 @@ bool DecodeWorker::handleDecodedFrame(AVFrame *frame)
             return false;
         }
 
-        QMetaObject::invokeMethod(m_playerCore, [playerCore = QPointer<PlayerCore>(m_playerCore), ptsMs]() {
-            if (playerCore) {
-                playerCore->updatePlaybackPosition(ptsMs);
-            }
-        }, Qt::QueuedConnection);
+        if (m_session->audioStreamIndex < 0) {
+            QMetaObject::invokeMethod(m_playerCore, [playerCore = QPointer<PlayerCore>(m_playerCore), ptsMs]() {
+                if (playerCore) {
+                    playerCore->updatePlaybackPosition(ptsMs);
+                }
+            }, Qt::QueuedConnection);
+        }
 
         presentVideoFrame(frame);
         m_nextVideoPtsSeconds = ptsSeconds + frameDurationSeconds;
@@ -206,15 +223,7 @@ bool DecodeWorker::handleDecodedFrame(AVFrame *frame)
     }
 
     const qint64 ptsMs = static_cast<qint64>(ptsSeconds * 1000.0);
-    if (ptsSeconds >= 0.0) {
-        QMetaObject::invokeMethod(m_playerCore, [playerCore = QPointer<PlayerCore>(m_playerCore), ptsMs]() {
-            if (playerCore) {
-                playerCore->updatePlaybackPosition(ptsMs);
-            }
-        }, Qt::QueuedConnection);
-    }
-
-    return playAudioFrame(frame);
+    return playAudioFrame(frame, ptsMs);
 }
 
 void DecodeWorker::resetPlaybackClock()
@@ -284,15 +293,29 @@ bool DecodeWorker::waitForVideoPresentation(double ptsSeconds)
         m_playbackClockBasePtsSeconds = std::max(0.0, ptsSeconds);
     }
 
+    const qint64 ptsMs = static_cast<qint64>(ptsSeconds * 1000.0);
     const double relativePtsSeconds = std::max(0.0, ptsSeconds - m_playbackClockBasePtsSeconds);
     const qint64 targetPresentationMs = static_cast<qint64>(relativePtsSeconds * 1000.0 / speed);
 
     while (!m_session->stopRequested.load()) {
-        if (m_session->seekRequested.load()) {
+        if (m_session->seekRequested.load() || m_session->seekSerial.load() != m_observedSeekSerial) {
             return false;
         }
 
         updatePauseAccounting();
+
+        if (m_session->audioStreamIndex >= 0) {
+            const qint64 audioClockMs = m_session->audioClockMs.load();
+            if (audioClockMs >= 0) {
+                const qint64 remainingAudioLeadMs = ptsMs - audioClockMs;
+                if (remainingAudioLeadMs <= 5) {
+                    return true;
+                }
+                QThread::msleep(static_cast<unsigned long>(std::min<qint64>(remainingAudioLeadMs, 10)));
+                continue;
+            }
+        }
+
         const qint64 remainingMs = targetPresentationMs - playbackElapsedMs();
         if (remainingMs <= 0) {
             return true;
@@ -369,7 +392,7 @@ void DecodeWorker::cleanupAudioBuffers(bool force)
 }
 #endif
 
-bool DecodeWorker::playAudioFrame(AVFrame *frame)
+bool DecodeWorker::playAudioFrame(AVFrame *frame, qint64 ptsMs)
 {
     if (!m_session || !m_session->swrContext || !frame) {
         return true;
@@ -417,8 +440,19 @@ bool DecodeWorker::playAudioFrame(AVFrame *frame)
         return false;
     }
 
+    const qint64 frameDurationMs = static_cast<qint64>(std::max(1, convertedSamples * 1000 / kTargetAudioSampleRate));
+
     if (m_playerCore->muted() || m_playerCore->volume() <= 0.0f) {
-        QThread::msleep(static_cast<unsigned long>(std::max(1, convertedSamples * 1000 / kTargetAudioSampleRate)));
+        if (ptsMs >= 0) {
+            const qint64 audiblePositionMs = std::max<qint64>(0, ptsMs);
+            m_session->audioClockMs = audiblePositionMs;
+            QMetaObject::invokeMethod(m_playerCore, [playerCore = QPointer<PlayerCore>(m_playerCore), audiblePositionMs]() {
+                if (playerCore) {
+                    playerCore->updatePlaybackPosition(audiblePositionMs);
+                }
+            }, Qt::QueuedConnection);
+        }
+        QThread::msleep(static_cast<unsigned long>(frameDurationMs));
         return true;
     }
 
@@ -436,12 +470,13 @@ bool DecodeWorker::playAudioFrame(AVFrame *frame)
     }
 
     cleanupAudioBuffers(false);
-    while (!m_session->stopRequested.load() && !m_session->seekRequested.load() && queuedAudioMs() > kMaxQueuedAudioMs) {
+    while (!m_session->stopRequested.load() && !m_session->seekRequested.load() && m_session->seekSerial.load() == m_observedSeekSerial && queuedAudioMs() > kMaxQueuedAudioMs) {
         cleanupAudioBuffers(false);
         QThread::msleep(5);
     }
 
-    if (m_session->stopRequested.load() || m_session->seekRequested.load()) {
+    if (m_session->stopRequested.load() || m_session->seekRequested.load() || m_session->seekSerial.load() != m_observedSeekSerial) {
+        cleanupAudioBuffers(false);
         return true;
     }
 
@@ -451,14 +486,14 @@ bool DecodeWorker::playAudioFrame(AVFrame *frame)
     pendingBuffer.sampleCount = convertedSamples;
     pendingBuffer.header.lpData = pendingBuffer.data.data();
     pendingBuffer.header.dwBufferLength = static_cast<DWORD>(pendingBuffer.data.size());
-
+    // 将内存缓冲区注册到音频设备驱动，使其可以被播放
     MMRESULT prepareResult = waveOutPrepareHeader(m_session->waveOut, &pendingBuffer.header, sizeof(pendingBuffer.header));
     if (prepareResult != MMSYSERR_NOERROR) {
         m_pendingAudioBuffers.pop_back();
         return false;
     }
     pendingBuffer.prepared = true;
-
+    // 将音频缓冲区提交到播放队列，实际触发音频数据的播放
     MMRESULT writeResult = waveOutWrite(m_session->waveOut, &pendingBuffer.header, sizeof(pendingBuffer.header));
     if (writeResult != MMSYSERR_NOERROR) {
         waveOutUnprepareHeader(m_session->waveOut, &pendingBuffer.header, sizeof(pendingBuffer.header));
@@ -466,8 +501,27 @@ bool DecodeWorker::playAudioFrame(AVFrame *frame)
         return false;
     }
     cleanupAudioBuffers(false);
+    const int queuedAfterWriteMs = queuedAudioMs();
+    if (ptsMs >= 0) {
+        const qint64 audiblePositionMs = std::max<qint64>(0, ptsMs + frameDurationMs - queuedAfterWriteMs);
+        m_session->audioClockMs = audiblePositionMs;
+        QMetaObject::invokeMethod(m_playerCore, [playerCore = QPointer<PlayerCore>(m_playerCore), audiblePositionMs]() {
+            if (playerCore) {
+                playerCore->updatePlaybackPosition(audiblePositionMs);
+            }
+        }, Qt::QueuedConnection);
+    }
 #else
-    QThread::msleep(static_cast<unsigned long>(std::max(1, convertedSamples * 1000 / kTargetAudioSampleRate)));
+    if (ptsMs >= 0) {
+        const qint64 audiblePositionMs = std::max<qint64>(0, ptsMs);
+        m_session->audioClockMs = audiblePositionMs;
+        QMetaObject::invokeMethod(m_playerCore, [playerCore = QPointer<PlayerCore>(m_playerCore), audiblePositionMs]() {
+            if (playerCore) {
+                playerCore->updatePlaybackPosition(audiblePositionMs);
+            }
+        }, Qt::QueuedConnection);
+    }
+    QThread::msleep(static_cast<unsigned long>(frameDurationMs));
 #endif
 
     return true;

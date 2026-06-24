@@ -114,6 +114,8 @@ private:
     DecodeWorker *m_audioDecodeWorker = nullptr;
     DecodeWorker *m_videoDecodeWorker = nullptr;
     int m_runningPlaybackWorkers = 0;
+    int m_expectedPlaybackWorkers = 0;
+    int m_workersReachedEnd = 0;
     bool m_demuxReachedEnd = false;
 };
 

@@ -3,6 +3,7 @@
 #include <QMutex>
 #include <QQueue>
 #include <QWaitCondition>
+#include <QMutexLocker>
 
 struct AVPacket;
 

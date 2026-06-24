@@ -50,7 +50,7 @@ private:
     void updatePauseAccounting();
     bool waitForVideoPresentation(double ptsSeconds);
     void presentVideoFrame(const AVFrame *frame);
-    bool playAudioFrame(AVFrame *frame);
+    bool playAudioFrame(AVFrame *frame, qint64 ptsMs);
 
 #ifdef Q_OS_WIN
     struct PendingAudioBuffer
@@ -72,6 +72,7 @@ private:
     AVFrame *m_decodeFrame = nullptr;
     QByteArray m_audioBuffer;
     QElapsedTimer m_playbackClock;
+    quint64 m_observedSeekSerial = 0;
     double m_playbackClockBasePtsSeconds = -1.0;
     qint64 m_accumulatedPausedMs = 0;
     qint64 m_pauseStartedElapsedMs = 0;

@@ -36,6 +36,8 @@ struct PlaybackSession
     std::atomic<bool> pauseRequested = false;
     std::atomic<bool> seekRequested = false;
     std::atomic<qint64> pendingSeekMs = 0;
+    std::atomic<quint64> seekSerial = 0;
+    std::atomic<qint64> audioClockMs = -1;
     PacketQueue *audioPacketQueue = nullptr;
     PacketQueue *videoPacketQueue = nullptr;
 

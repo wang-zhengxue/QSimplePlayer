@@ -1,4 +1,4 @@
-#include "playercore.h"
+﻿#include "playercore.h"
 
 #include "decodeworker.h"
 #include "demuxworker.h"
@@ -399,6 +399,9 @@ void PlayerCore::stopPlaybackThread()
     // 先发停止标记并唤醒所有队列，再等待线程退出，确保后台不再访问即将释放的会话资源。
     m_session->stopRequested = true;
     m_session->pauseRequested = false;
+    m_session->seekRequested = false;
+    m_session->seekSerial = 0;
+    m_session->audioClockMs = -1;
     if (m_session->audioPacketQueue) {
         m_session->audioPacketQueue->abort();
     }
@@ -424,6 +427,8 @@ void PlayerCore::stopPlaybackThread()
     m_audioDecodeWorker = nullptr;
     m_videoDecodeWorker = nullptr;
     m_runningPlaybackWorkers = 0;
+    m_expectedPlaybackWorkers = 0;
+    m_workersReachedEnd = 0;
     m_demuxReachedEnd = false;
 }
 
@@ -439,6 +444,8 @@ void PlayerCore::startPlaybackThread()
     m_session->seekRequested = false;
     m_demuxReachedEnd = false;
     m_runningPlaybackWorkers = 0;
+    m_expectedPlaybackWorkers = 0;
+    m_workersReachedEnd = 0;
     if (m_session->audioPacketQueue) {
         delete m_session->audioPacketQueue;
         m_session->audioPacketQueue = new PacketQueue;
@@ -450,7 +457,10 @@ void PlayerCore::startPlaybackThread()
 
     auto handleWorkerFinished = [this](QThread *thread, bool reachedEnd) {
         if (reachedEnd) {
-            m_demuxReachedEnd = true;
+            ++m_workersReachedEnd;
+            if (thread == m_demuxThread) {
+                m_demuxReachedEnd = true;
+            }
         }
         if (thread) {
             thread->quit();
@@ -462,7 +472,11 @@ void PlayerCore::startPlaybackThread()
         }
 
         // 后台线程全部结束后统一在主线程收口播放器状态，区分自然播完和中途停止两种场景。
-        const bool finishedNaturally = m_demuxReachedEnd && m_session && !m_session->stopRequested.load();
+        const bool finishedNaturally = m_demuxReachedEnd
+            && m_session
+            && !m_session->stopRequested.load()
+            && m_expectedPlaybackWorkers > 0
+            && m_workersReachedEnd == m_expectedPlaybackWorkers;
         if (finishedNaturally) {
             setPlaying(false);
             setState(PlayerTypes::PlayerState::Ended);
@@ -478,6 +492,7 @@ void PlayerCore::startPlaybackThread()
     m_demuxWorker = new DemuxWorker(m_session);
     m_demuxWorker->moveToThread(m_demuxThread);
     ++m_runningPlaybackWorkers;
+    ++m_expectedPlaybackWorkers;
     connect(m_demuxThread, &QThread::started, m_demuxWorker, [this, handleWorkerFinished]() {
         m_demuxWorker->run();
         const bool reachedEnd = m_demuxWorker->reachedEnd();
@@ -497,10 +512,12 @@ void PlayerCore::startPlaybackThread()
         m_audioDecodeWorker = new DecodeWorker(this, m_session, m_videoFrameProvider, DecodeWorker::StreamType::Audio);
         m_audioDecodeWorker->moveToThread(m_audioDecodeThread);
         ++m_runningPlaybackWorkers;
+        ++m_expectedPlaybackWorkers;
         connect(m_audioDecodeThread, &QThread::started, m_audioDecodeWorker, [this, handleWorkerFinished]() {
             m_audioDecodeWorker->run();
-            QMetaObject::invokeMethod(this, [this, handleWorkerFinished]() {
-                handleWorkerFinished(m_audioDecodeThread, false);
+            const bool reachedEnd = m_audioDecodeWorker->reachedEnd();
+            QMetaObject::invokeMethod(this, [this, handleWorkerFinished, reachedEnd]() {
+                handleWorkerFinished(m_audioDecodeThread, reachedEnd);
             }, Qt::QueuedConnection);
         });
         connect(m_audioDecodeThread, &QThread::finished, m_audioDecodeWorker, &QObject::deleteLater);
@@ -516,10 +533,12 @@ void PlayerCore::startPlaybackThread()
         m_videoDecodeWorker = new DecodeWorker(this, m_session, m_videoFrameProvider, DecodeWorker::StreamType::Video);
         m_videoDecodeWorker->moveToThread(m_videoDecodeThread);
         ++m_runningPlaybackWorkers;
+        ++m_expectedPlaybackWorkers;
         connect(m_videoDecodeThread, &QThread::started, m_videoDecodeWorker, [this, handleWorkerFinished]() {
             m_videoDecodeWorker->run();
-            QMetaObject::invokeMethod(this, [this, handleWorkerFinished]() {
-                handleWorkerFinished(m_videoDecodeThread, false);
+            const bool reachedEnd = m_videoDecodeWorker->reachedEnd();
+            QMetaObject::invokeMethod(this, [this, handleWorkerFinished, reachedEnd]() {
+                handleWorkerFinished(m_videoDecodeThread, reachedEnd);
             }, Qt::QueuedConnection);
         });
         connect(m_videoDecodeThread, &QThread::finished, m_videoDecodeWorker, &QObject::deleteLater);
@@ -723,6 +742,8 @@ void PlayerCore::seek(qint64 positionMs)
 
     // UI 线程只记录 seek 意图；真正操作 FFmpeg 上下文由播放线程串行消费。
     m_session->pendingSeekMs = positionMs;
+    m_session->audioClockMs = -1;
+    ++m_session->seekSerial;
     m_session->seekRequested = true;
 }
 
@@ -784,6 +805,12 @@ void PlayerCore::notifyVideoFrameUpdated()
 
 void PlayerCore::updatePlaybackPosition(qint64 positionMs)
 {
+    if (positionMs < 0) {
+        positionMs = 0;
+    }
+    if (m_durationMs > 0) {
+        positionMs = std::min(positionMs, m_durationMs);
+    }
     setPositionMs(positionMs);
 }
 
