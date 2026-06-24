@@ -116,6 +116,7 @@ private:
     int m_runningPlaybackWorkers = 0;
     int m_expectedPlaybackWorkers = 0;
     int m_workersReachedEnd = 0;
+    quint64 m_playbackRunId = 0;
     bool m_demuxReachedEnd = false;
 };
 

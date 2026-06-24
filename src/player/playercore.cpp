@@ -1,4 +1,4 @@
-﻿#include "playercore.h"
+#include "playercore.h"
 
 #include "decodeworker.h"
 #include "demuxworker.h"
@@ -429,6 +429,7 @@ void PlayerCore::stopPlaybackThread()
     m_runningPlaybackWorkers = 0;
     m_expectedPlaybackWorkers = 0;
     m_workersReachedEnd = 0;
+    ++m_playbackRunId;
     m_demuxReachedEnd = false;
 }
 
@@ -446,6 +447,7 @@ void PlayerCore::startPlaybackThread()
     m_runningPlaybackWorkers = 0;
     m_expectedPlaybackWorkers = 0;
     m_workersReachedEnd = 0;
+    ++m_playbackRunId;
     if (m_session->audioPacketQueue) {
         delete m_session->audioPacketQueue;
         m_session->audioPacketQueue = new PacketQueue;
@@ -455,7 +457,13 @@ void PlayerCore::startPlaybackThread()
         m_session->videoPacketQueue = new PacketQueue;
     }
 
-    auto handleWorkerFinished = [this](QThread *thread, bool reachedEnd) {
+    const quint64 playbackRunId = m_playbackRunId;
+
+    auto handleWorkerFinished = [this, playbackRunId](QThread *thread, bool reachedEnd) {
+        if (playbackRunId != m_playbackRunId) {
+            return;
+        }
+
         if (reachedEnd) {
             ++m_workersReachedEnd;
             if (thread == m_demuxThread) {
