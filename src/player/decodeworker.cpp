@@ -1,6 +1,7 @@
 #include "decodeworker.h"
 
 #include "audiooutput.h"
+#include "audioresampler.h"
 #include "ffmpegutils.h"
 #include "packetqueue.h"
 #include "playbacksession.h"
@@ -73,13 +74,14 @@ void DecodeWorker::run()
         if (popResult == PacketQueue::PopResult::Flush) {
             avcodec_flush_buffers(codecContext());
             m_observedSeekSerial = m_session->seekSerial.load();
-            if (isAudio() && m_session->audioOutput) {
-                m_session->audioOutput->reset();
-                if (m_session->swrContext) {
-                    swr_close(m_session->swrContext);
-                    const int reinitResult = swr_init(m_session->swrContext);
-                    if (reinitResult < 0) {
-                        qWarning().noquote() << "FFmpeg audio resampler reset failed:" << ffmpegErrorString(reinitResult);
+            if (isAudio()) {
+                if (m_session->audioOutput) {
+                    m_session->audioOutput->reset();
+                }
+                if (m_session->audioResampler) {
+                    QString resetError;
+                    if (!m_session->audioResampler->reset(&resetError)) {
+                        qWarning().noquote() << resetError;
                     }
                 }
             }
@@ -356,49 +358,19 @@ void DecodeWorker::presentVideoFrame(const AVFrame *frame)
 
 bool DecodeWorker::playAudioFrame(AVFrame *frame, qint64 ptsMs)
 {
-    if (!m_session || !m_session->swrContext || !frame) {
+    if (!m_session || !m_session->audioResampler || !frame) {
         return true;
     }
 
-    const int outputSamples = av_rescale_rnd(
-        swr_get_delay(m_session->swrContext, frame->sample_rate) + frame->nb_samples,
-        kTargetAudioSampleRate,
-        frame->sample_rate,
-        AV_ROUND_UP);
-
-    const int outputBytes = av_samples_get_buffer_size(
-        nullptr,
-        m_session->targetAudioChannels,
-        outputSamples,
-        kTargetAudioSampleFormat,
-        1);
-    if (outputBytes <= 0) {
+    int convertedSamples = 0;
+    QString resampleError;
+    if (!m_session->audioResampler->convert(frame, &m_audioBuffer, &convertedSamples, &resampleError)) {
+        qWarning().noquote() << resampleError;
         return false;
     }
 
-    m_audioBuffer.resize(outputBytes);
-    uint8_t *outputData[1] = {
-        reinterpret_cast<uint8_t *>(m_audioBuffer.data())
-    };
-
-    const int convertedSamples = swr_convert(
-        m_session->swrContext,
-        outputData,
-        outputSamples,
-        const_cast<const uint8_t **>(frame->extended_data),
-        frame->nb_samples);
-    if (convertedSamples < 0) {
-        qWarning().noquote() << "FFmpeg audio resample failed:" << ffmpegErrorString(convertedSamples);
-        return false;
-    }
-
-    const int convertedBytes = av_samples_get_buffer_size(
-        nullptr,
-        m_session->targetAudioChannels,
-        convertedSamples,
-        kTargetAudioSampleFormat,
-        1);
-    if (convertedBytes <= 0) {
+    const int convertedBytes = m_audioBuffer.size();
+    if (convertedBytes <= 0 || convertedSamples <= 0) {
         return false;
     }
 

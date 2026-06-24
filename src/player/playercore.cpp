@@ -1,6 +1,7 @@
 #include "playercore.h"
 
 #include "audiooutput.h"
+#include "audioresampler.h"
 #include "decodeworker.h"
 #include "demuxworker.h"
 #include "ffmpegutils.h"
@@ -23,7 +24,6 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/imgutils.h>
-#include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 }
 
@@ -290,44 +290,17 @@ bool PlayerCore::prepareSession(const QUrl &url, QString *errorMessage)
         const int targetChannels = m_session->audioCodecContext->ch_layout.nb_channels > 0
             ? m_session->audioCodecContext->ch_layout.nb_channels
             : 2;
-        m_session->targetAudioChannels = std::max(1, targetChannels);
 
-        AVChannelLayout outputLayout;
-        av_channel_layout_default(&outputLayout, m_session->targetAudioChannels);
-
-        const int swrResult = swr_alloc_set_opts2(
-            &m_session->swrContext,
-            &outputLayout,
-            kTargetAudioSampleFormat,
-            kTargetAudioSampleRate,
-            &m_session->audioCodecContext->ch_layout,
-            m_session->audioCodecContext->sample_fmt,
-            m_session->audioCodecContext->sample_rate,
-            0,
-            nullptr);
-        av_channel_layout_uninit(&outputLayout);
-
-        if (swrResult < 0 || !m_session->swrContext) {
-            if (errorMessage) {
-                *errorMessage = tr("音频重采样上下文创建失败: %1").arg(ffmpegErrorString(swrResult));
-            }
-            return false;
-        }
-
-        const int initResult = swr_init(m_session->swrContext);
-        if (initResult < 0) {
-            if (errorMessage) {
-                *errorMessage = tr("音频重采样初始化失败: %1").arg(ffmpegErrorString(initResult));
-            }
+        m_session->audioResampler = new AudioResampler;
+        if (!m_session->audioResampler->open(m_session->audioCodecContext, targetChannels, errorMessage)) {
             return false;
         }
 
         m_session->audioOutput = new AudioOutput;
-        if (!m_session->audioOutput->open(m_session->targetAudioChannels, kTargetAudioSampleRate, errorMessage)) {
+        if (!m_session->audioOutput->open(m_session->audioResampler->targetChannels(), kTargetAudioSampleRate, errorMessage)) {
             return false;
         }
     }
-
     return true;
 }
 
@@ -353,8 +326,10 @@ void PlayerCore::closeSession()
     if (m_session->swsContext) {
         sws_freeContext(m_session->swsContext);
     }
-    if (m_session->swrContext) {
-        swr_free(&m_session->swrContext);
+    if (m_session->audioResampler) {
+        m_session->audioResampler->close();
+        delete m_session->audioResampler;
+        m_session->audioResampler = nullptr;
     }
     if (m_session->videoCodecContext) {
         avcodec_free_context(&m_session->videoCodecContext);

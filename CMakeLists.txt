@@ -57,6 +57,7 @@ qt_add_executable(appQSimplePlayer
     main.cpp
     src/player/playerstate.h
     src/player/audiooutput.h src/player/audiooutput.cpp
+    src/player/audioresampler.h src/player/audioresampler.cpp
     src/player/ffmpegutils.h src/player/ffmpegutils.cpp
     src/player/packetqueue.h src/player/packetqueue.cpp
     src/player/playbacksession.h

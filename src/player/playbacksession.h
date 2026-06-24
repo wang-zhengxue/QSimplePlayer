@@ -6,12 +6,12 @@
 #include <atomic>
 
 class AudioOutput;
+class AudioResampler;
 class PacketQueue;
 
 struct AVFormatContext;
 struct AVCodecContext;
 struct SwsContext;
-struct SwrContext;
 struct AVFrame;
 
 
@@ -24,12 +24,10 @@ struct PlaybackSession
     AVCodecContext *videoCodecContext = nullptr;
     AVCodecContext *audioCodecContext = nullptr;
     SwsContext *swsContext = nullptr;
-    SwrContext *swrContext = nullptr;
     AVFrame *rgbFrame = nullptr;
     int videoStreamIndex = -1;
     int audioStreamIndex = -1;
     QByteArray videoBuffer;
-    int targetAudioChannels = 2;
     std::atomic<bool> stopRequested = false;
     std::atomic<bool> pauseRequested = false;
     std::atomic<bool> seekRequested = false;
@@ -40,4 +38,5 @@ struct PlaybackSession
     PacketQueue *videoPacketQueue = nullptr;
 
     AudioOutput *audioOutput = nullptr;
+    AudioResampler *audioResampler = nullptr;
 };
