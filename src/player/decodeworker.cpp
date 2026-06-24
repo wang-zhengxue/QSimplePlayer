@@ -3,6 +3,7 @@
 #include "audiooutput.h"
 #include "audioresampler.h"
 #include "ffmpegutils.h"
+#include "videoscaler.h"
 #include "packetqueue.h"
 #include "playbacksession.h"
 #include "playercore.h"
@@ -328,27 +329,18 @@ bool DecodeWorker::waitForVideoPresentation(double ptsSeconds)
 
 void DecodeWorker::presentVideoFrame(const AVFrame *frame)
 {
-    if (!m_session || !m_session->swsContext || !m_videoFrameProvider || !frame || !m_session->videoCodecContext) {
+    if (!m_session || !m_session->videoScaler || !m_videoFrameProvider || !frame) {
         return;
     }
 
-    sws_scale(
-        m_session->swsContext,
-        frame->data,
-        frame->linesize,
-        0,
-        m_session->videoCodecContext->height,
-        m_session->rgbFrame->data,
-        m_session->rgbFrame->linesize);
+    QImage image;
+    QString scaleError;
+    if (!m_session->videoScaler->convert(frame, &image, &scaleError)) {
+        qWarning().noquote() << scaleError;
+        return;
+    }
 
-    QImage image(
-        reinterpret_cast<const uchar *>(m_session->rgbFrame->data[0]),
-        m_session->videoCodecContext->width,
-        m_session->videoCodecContext->height,
-        m_session->rgbFrame->linesize[0],
-        QImage::Format_RGB888);
-
-    m_videoFrameProvider->updateFrame(image.copy());
+    m_videoFrameProvider->updateFrame(image);
     QMetaObject::invokeMethod(m_playerCore, [playerCore = QPointer<PlayerCore>(m_playerCore)]() {
         if (playerCore) {
             playerCore->notifyVideoFrameUpdated();

@@ -7,6 +7,7 @@
 #include "ffmpegutils.h"
 #include "packetqueue.h"
 #include "playbacksession.h"
+#include "videoscaler.h"
 #include "../video/videoframeprovider.h"
 
 #include <QDebug>
@@ -24,7 +25,6 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/imgutils.h>
-#include <libswscale/swscale.h>
 }
 
 namespace
@@ -233,58 +233,13 @@ bool PlayerCore::prepareSession(const QUrl &url, QString *errorMessage)
     if (kDecodeAudioForTest && !openCodec(m_session->audioStreamIndex, &m_session->audioCodecContext)) {
         return false;
     }
-    m_session->rgbFrame = av_frame_alloc();
-    if (!m_session->rgbFrame) {
-        if (errorMessage) {
-            *errorMessage = tr("FFmpeg 帧或数据包分配失败");
-        }
-        return false;
-    }
-
     if (m_session->videoCodecContext) {
-        // 视频链路准备 RGB 输出缓冲区，后续每帧解码后可直接转成 QImage。
-        m_session->swsContext = sws_getContext(
-            m_session->videoCodecContext->width,
-            m_session->videoCodecContext->height,
-            m_session->videoCodecContext->pix_fmt,
-            m_session->videoCodecContext->width,
-            m_session->videoCodecContext->height,
-            kTargetVideoPixelFormat,
-            SWS_BILINEAR,
-            nullptr,
-            nullptr,
-            nullptr);
-
-        if (!m_session->swsContext) {
-            if (errorMessage) {
-                *errorMessage = tr("视频缩放上下文创建失败");
-            }
+        // 视频链路准备 RGB 输出转换器，后续每帧解码后可直接转成 QImage。
+        m_session->videoScaler = new VideoScaler;
+        if (!m_session->videoScaler->open(m_session->videoCodecContext, errorMessage)) {
             return false;
         }
-
-        const int imageSize = av_image_get_buffer_size(
-            kTargetVideoPixelFormat,
-            m_session->videoCodecContext->width,
-            m_session->videoCodecContext->height,
-            1);
-        if (imageSize <= 0) {
-            if (errorMessage) {
-                *errorMessage = tr("视频帧缓冲区大小计算失败");
-            }
-            return false;
-        }
-
-        m_session->videoBuffer.resize(imageSize);
-        av_image_fill_arrays(
-            m_session->rgbFrame->data,
-            m_session->rgbFrame->linesize,
-            reinterpret_cast<uint8_t *>(m_session->videoBuffer.data()),
-            kTargetVideoPixelFormat,
-            m_session->videoCodecContext->width,
-            m_session->videoCodecContext->height,
-            1);
     }
-
     if (m_session->audioCodecContext) {
         // 音频链路统一转为 16-bit PCM，便于直接交给系统音频输出。
         const int targetChannels = m_session->audioCodecContext->ch_layout.nb_channels > 0
@@ -320,11 +275,10 @@ void PlayerCore::closeSession()
     m_session->audioPacketQueue = nullptr;
     delete m_session->videoPacketQueue;
     m_session->videoPacketQueue = nullptr;
-    if (m_session->rgbFrame) {
-        av_frame_free(&m_session->rgbFrame);
-    }
-    if (m_session->swsContext) {
-        sws_freeContext(m_session->swsContext);
+    if (m_session->videoScaler) {
+        m_session->videoScaler->close();
+        delete m_session->videoScaler;
+        m_session->videoScaler = nullptr;
     }
     if (m_session->audioResampler) {
         m_session->audioResampler->close();

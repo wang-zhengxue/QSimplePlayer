@@ -1,0 +1,37 @@
+{
+    "configurations": [
+        {
+            "name": "Qt",
+            "includePath": [
+                "${workspaceFolder}/**",
+                "D:/Qt/6.8.3/mingw_64/include/**",  // 替换为你的Qt路径
+                "D:/Qt/6.8.3/mingw_64/include/QtCore",
+                "D:/Qt/6.8.3/mingw_64/include/QtGui",
+                "D:/Qt/6.8.3/mingw_64/include/QtWidgets",
+                "D:/ffmpeg/ffmpeg-7.0.2-full_build-shared/include/**",
+                "D:/ffmpeg/ffmpeg-7.0.2-full_build-shared/include/libavcodec",
+                "D:/ffmpeg/ffmpeg-7.0.2-full_build-shared/include/libavdevice",
+                "D:/ffmpeg/ffmpeg-7.0.2-full_build-shared/include/libavfilter",
+                "D:/ffmpeg/ffmpeg-7.0.2-full_build-shared/include/libavformat",
+                "D:/ffmpeg/ffmpeg-7.0.2-full_build-shared/include/libavutil",
+                "D:/ffmpeg/ffmpeg-7.0.2-full_build-shared/include/libpostproc",
+                "D:/ffmpeg/ffmpeg-7.0.2-full_build-shared/include/libswresample",
+                "D:/ffmpeg/ffmpeg-7.0.2-full_build-shared/include/libswscale"
+            ],
+            "defines": [
+                "_DEBUG",
+                "UNICODE",
+                "_UNICODE",
+                "QT_CORE_LIB",
+                "QT_GUI_LIB",
+                "QT_WIDGETS_LIB"
+            ],
+            "compilerPath": "D:/Qt/Tools/mingw1310_64/bin/g++.exe",  // 或msvc
+            "cStandard": "c17",
+            "cppStandard": "c++17",
+            "intelliSenseMode": "windows-gcc-x64",
+            "configurationProvider": "ms-vscode.cmake-tools"  // 如果用CMake
+        }
+    ],
+    "version": 4
+}

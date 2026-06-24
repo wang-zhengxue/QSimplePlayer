@@ -8,11 +8,10 @@
 class AudioOutput;
 class AudioResampler;
 class PacketQueue;
+class VideoScaler;
 
 struct AVFormatContext;
 struct AVCodecContext;
-struct SwsContext;
-struct AVFrame;
 
 
 struct PlaybackSession
@@ -23,11 +22,8 @@ struct PlaybackSession
     AVFormatContext *formatContext = nullptr;
     AVCodecContext *videoCodecContext = nullptr;
     AVCodecContext *audioCodecContext = nullptr;
-    SwsContext *swsContext = nullptr;
-    AVFrame *rgbFrame = nullptr;
     int videoStreamIndex = -1;
     int audioStreamIndex = -1;
-    QByteArray videoBuffer;
     std::atomic<bool> stopRequested = false;
     std::atomic<bool> pauseRequested = false;
     std::atomic<bool> seekRequested = false;
@@ -39,4 +35,5 @@ struct PlaybackSession
 
     AudioOutput *audioOutput = nullptr;
     AudioResampler *audioResampler = nullptr;
+    VideoScaler *videoScaler = nullptr;
 };
