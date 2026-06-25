@@ -4,20 +4,25 @@
 #include <QMutex>
 #include <QQuickImageProvider>
 
-// 保存最近一帧解码图像，供 QML 通过 image provider 拉取显示。
+// 保存最近一帧解码图像，既兼容旧的 image provider 取图方式，也给新的自定义渲染项提供共享帧缓存。
 class VideoFrameProvider : public QQuickImageProvider
 {
+    Q_OBJECT
+
 public:
-    VideoFrameProvider();
+    explicit VideoFrameProvider(QObject *parent = nullptr);
 
     QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override;
 
     void updateFrame(const QImage &frame);
     void clearFrame();
+    QImage currentFrame() const;
+    bool hasFrame() const;
+
+signals:
+    void frameUpdated();
 
 private:
-    QImage currentFrame() const;
-
     mutable QMutex m_mutex;
     QImage m_currentFrame;
 };

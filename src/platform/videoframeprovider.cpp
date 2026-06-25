@@ -4,9 +4,10 @@
 #include <QMutexLocker>
 #include <QPainter>
 
-VideoFrameProvider::VideoFrameProvider()
-    : QQuickImageProvider(QQuickImageProvider::Image)
+VideoFrameProvider::VideoFrameProvider(QObject *parent)
+    : QQuickImageProvider(QQuickImageProvider::Image, QQmlImageProviderBase::Flags())
 {
+    setParent(parent);
 }
 
 QImage VideoFrameProvider::requestImage(const QString &, QSize *size, const QSize &requestedSize)
@@ -44,14 +45,20 @@ QImage VideoFrameProvider::requestImage(const QString &, QSize *size, const QSiz
 void VideoFrameProvider::updateFrame(const QImage &frame)
 {
     // 这里只保存一张“最新帧”，不做历史缓存，降低内存占用和同步复杂度。
-    QMutexLocker lock(&m_mutex);
-    m_currentFrame = frame;
+    {
+        QMutexLocker lock(&m_mutex);
+        m_currentFrame = frame;
+    }
+    emit frameUpdated();
 }
 
 void VideoFrameProvider::clearFrame()
 {
-    QMutexLocker lock(&m_mutex);
-    m_currentFrame = QImage();
+    {
+        QMutexLocker lock(&m_mutex);
+        m_currentFrame = QImage();
+    }
+    emit frameUpdated();
 }
 
 QImage VideoFrameProvider::currentFrame() const
@@ -59,4 +66,10 @@ QImage VideoFrameProvider::currentFrame() const
     // 返回副本可以避免调用方拿到内部共享对象后跨线程继续读写。
     QMutexLocker lock(&m_mutex);
     return m_currentFrame;
+}
+
+bool VideoFrameProvider::hasFrame() const
+{
+    QMutexLocker lock(&m_mutex);
+    return !m_currentFrame.isNull();
 }

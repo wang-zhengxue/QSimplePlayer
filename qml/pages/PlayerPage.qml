@@ -1,3 +1,4 @@
+import QSimplePlayer
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -302,15 +303,11 @@ Item {
                     border.color: Qt.rgba(1, 1, 1, 0.08)
                 }
 
-                Image {
+                VideoFrameItem {
                     anchors.fill: parent
                     anchors.margins: 10
-                    cache: false
-                    asynchronous: false
-                    fillMode: Image.PreserveAspectFit
-                    source: root.mediaSource === ""
-                        ? ""
-                        : `image://videoFrame/current?token=${root.videoFrameToken}`
+                    frameProvider: videoFrameProvider
+                    visible: root.mediaSource !== ""
                 }
 
                 Column {

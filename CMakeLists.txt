@@ -78,6 +78,9 @@ qt_add_qml_module(appQSimplePlayer
     QML_FILES
         qml/Main.qml
         qml/pages/PlayerPage.qml
+    SOURCES
+        src/platform/videoframeitem.h
+        src/platform/videoframeitem.cpp
     RESOURCES
         qml/assets/media-controls/Add_file.svg
         qml/assets/media-controls/Mute_Icon.svg
@@ -104,6 +107,7 @@ set_target_properties(appQSimplePlayer PROPERTIES
 # 让编译器能找到生成的头文件
 target_include_directories(appQSimplePlayer PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}/src/common
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
     "${FFMPEG_ROOT}/include"
 )
 
@@ -129,4 +133,3 @@ install(TARGETS appQSimplePlayer
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
-
