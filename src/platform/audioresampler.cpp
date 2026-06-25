@@ -1,6 +1,6 @@
 ﻿#include "audioresampler.h"
 
-#include "ffmpegutils.h"
+#include "../media/ffmpegutils.h"
 
 #include <algorithm>
 

@@ -1,4 +1,4 @@
-﻿cmake_minimum_required(VERSION 3.22)
+cmake_minimum_required(VERSION 3.22)
 
 project(QSimplePlayer VERSION 0.1.1 LANGUAGES CXX)
 
@@ -56,19 +56,19 @@ endif()
 qt_add_executable(appQSimplePlayer
     main.cpp
     src/player/playerstate.h
-    src/player/audiooutput.h src/player/audiooutput.cpp
-    src/player/audioresampler.h src/player/audioresampler.cpp
-    src/player/videoscaler.h src/player/videoscaler.cpp
-    src/player/ffmpegutils.h src/player/ffmpegutils.cpp
-    src/player/framequeue.h src/player/framequeue.cpp
-    src/player/packetqueue.h src/player/packetqueue.cpp
-    src/player/playbacksession.h
-    src/player/demuxworker.h src/player/demuxworker.cpp
-    src/player/decodeworker.h src/player/decodeworker.cpp
-    src/player/outputworker.h src/player/outputworker.cpp
+    src/platform/audiooutput.h src/platform/audiooutput.cpp
+    src/platform/audioresampler.h src/platform/audioresampler.cpp
+    src/platform/videoscaler.h src/platform/videoscaler.cpp
+    src/media/ffmpegutils.h src/media/ffmpegutils.cpp
+    src/media/framequeue.h src/media/framequeue.cpp
+    src/media/packetqueue.h src/media/packetqueue.cpp
+    src/media/playbacksession.h
+    src/media/demuxworker.h src/media/demuxworker.cpp
+    src/media/decodeworker.h src/media/decodeworker.cpp
+    src/media/outputworker.h src/media/outputworker.cpp
     src/player/playercore.h src/player/playercore.cpp
     src/player/playercontroller.h src/player/playercontroller.cpp
-    src/video/videoframeprovider.h src/video/videoframeprovider.cpp
+    src/platform/videoframeprovider.h src/platform/videoframeprovider.cpp
     src/playlist/playlistitem.h
     src/playlist/playlistmodel.h src/playlist/playlistmodel.cpp
 )

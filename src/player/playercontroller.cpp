@@ -1,8 +1,8 @@
-#include "playercontroller.h"
+﻿#include "playercontroller.h"
 
 #include "playercore.h"
 #include "../playlist/playlistmodel.h"
-#include "../video/videoframeprovider.h"
+#include "../platform/videoframeprovider.h"
 
 PlayerController::PlayerController(QObject *parent)
     : QObject(parent)

@@ -1,13 +1,13 @@
 ﻿#include "outputworker.h"
 
-#include "audiooutput.h"
-#include "audioresampler.h"
+#include "../platform/audiooutput.h"
+#include "../platform/audioresampler.h"
 #include "ffmpegutils.h"
 #include "framequeue.h"
 #include "playbacksession.h"
-#include "playercore.h"
-#include "videoscaler.h"
-#include "../video/videoframeprovider.h"
+#include "../player/playercore.h"
+#include "../platform/videoscaler.h"
+#include "../platform/videoframeprovider.h"
 
 #include <QImage>
 #include <QMetaObject>

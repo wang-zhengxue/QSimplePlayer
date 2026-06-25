@@ -1,4 +1,4 @@
-#include <QDebug>
+﻿#include <QDebug>
 #include <QMetaType>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -6,7 +6,7 @@
 
 #include "src/player/playercontroller.h"
 #include "src/player/playerstate.h"
-#include "src/video/videoframeprovider.h"
+#include "src/platform/videoframeprovider.h"
 
 int main(int argc, char *argv[])
 {

@@ -1,16 +1,16 @@
-﻿#include "playercore.h"
+#include "playercore.h"
 
-#include "audiooutput.h"
-#include "audioresampler.h"
-#include "decodeworker.h"
-#include "demuxworker.h"
-#include "ffmpegutils.h"
-#include "framequeue.h"
-#include "outputworker.h"
-#include "packetqueue.h"
-#include "playbacksession.h"
-#include "videoscaler.h"
-#include "../video/videoframeprovider.h"
+#include "../platform/audiooutput.h"
+#include "../platform/audioresampler.h"
+#include "../media/decodeworker.h"
+#include "../media/demuxworker.h"
+#include "../media/ffmpegutils.h"
+#include "../media/framequeue.h"
+#include "../media/outputworker.h"
+#include "../media/packetqueue.h"
+#include "../media/playbacksession.h"
+#include "../platform/videoscaler.h"
+#include "../platform/videoframeprovider.h"
 
 #include <QDebug>
 #include <QFile>
