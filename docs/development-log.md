@@ -128,13 +128,14 @@
 - 将音频设备输出细节从播放会话与解码线程中抽离，新增 `AudioOutput`，统一负责 `waveOut` 打开、缓冲提交、回收与 reset。
 - 将音频重采样细节抽离为 `AudioResampler`，统一负责输出采样格式、声道数与重采样上下文管理，减少 `DecodeWorker` 直接操作 FFmpeg 重采样状态。
 - 将视频像素格式转换细节抽离为 `VideoScaler`，统一负责 `AVFrame` 到 `QImage` 的 RGB 转换，清理 `PlaybackSession` 中的 `SwsContext`、RGB 帧缓存与临时视频缓冲字段。
-- 调整 `PlaybackSession`，使其进一步收敛为会话级资源容器，仅持有 `AudioOutput`、`AudioResampler`、`VideoScaler` 等中间层对象，不再暴露底层输出与转换实现细节。
+- 调整 `PlaybackSession`，使其进一步收敛为会话级资源容器，仅持有 `AudioOutput`、`AudioResampler`、`VideoScaler`、`FrameQueue` 等中间层对象，不再暴露底层输出与转换实现细节。
 - 修补 `PlayerCore` 中播放线程结束回调的代次判断，新增播放运行代号，避免旧一轮线程的完成信号错误回收当前轮播放状态。
+- 新增 `FrameQueue` 与 `OutputWorker`，将“解码得到的 AVFrame”和“最终输出到音频设备或视频渲染端”的流程拆开，形成 demux -> decode -> frame queue -> output 的更清晰主链路。
 - 完成一次完整 Debug 预设构建验证，确认当前播放器主链路在模块收敛后仍可成功编译链接。
 
 ### 阶段产出
 
-- `PlayerCore`、`DecodeWorker` 与 `PlaybackSession` 的职责边界进一步清晰，播放器中间层开始从“直接拼接底层 API”转向“通过稳定对象协作”。
+- `PlayerCore`、`DecodeWorker`、`OutputWorker` 与 `PlaybackSession` 的职责边界进一步清晰，播放器中间层开始从“直接拼接底层 API”转向“通过稳定对象协作”。
 - 后续围绕主时钟、seek、stop、flush、状态回收继续收敛时，可以在更明确的模块边界内推进，降低在解码线程中反复穿透会话内部细节的成本。
 
 ### 当前关注点
@@ -155,8 +156,10 @@
 
 ### 尚待推进的方向
 - 继续收敛主时钟、seek、stop、flush 与播放结束回收等状态流转，提升复杂控制场景下的一致性。
-- 视实际同步与渲染压力，评估是否补充 `FrameQueue` 等更细粒度的中间层。
+- 在已引入 `FrameQueue` 的基础上，继续观察其容量、flush 语义与 seek 后首帧恢复表现，必要时再细化队列策略。
 - 优化音视频同步策略，减少当前基础实现中的时钟漂移、尾音残留与阻塞式等待。
 - 将视频显示从 `QQuickImageProvider` 逐步升级为更高性能的自定义渲染方案。
 - 增加播放列表持久化、错误提示优化与更多播放控制细节。
+
+
 

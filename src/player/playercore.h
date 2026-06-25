@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <QObject>
 #include <QUrl>
@@ -9,6 +9,7 @@ class QThread;
 class VideoFrameProvider;
 class DemuxWorker;
 class DecodeWorker;
+class OutputWorker;
 struct PlaybackSession;
 
 // 播放核心负责媒体会话、FFmpeg 资源、后台解码线程以及对 QML 暴露的状态字段。
@@ -58,7 +59,7 @@ public:
     void seek(qint64 positionMs);
     void setVolume(float volume);
     void setMuted(bool muted);
-    void setPlaybackSpeed(float playbackSpeed); 
+    void setPlaybackSpeed(float playbackSpeed);
     void notifyVideoFrameUpdated();
     void updatePlaybackPosition(qint64 positionMs);
 
@@ -110,14 +111,16 @@ private:
     QThread *m_demuxThread = nullptr;
     QThread *m_audioDecodeThread = nullptr;
     QThread *m_videoDecodeThread = nullptr;
+    QThread *m_audioOutputThread = nullptr;
+    QThread *m_videoOutputThread = nullptr;
     DemuxWorker *m_demuxWorker = nullptr;
     DecodeWorker *m_audioDecodeWorker = nullptr;
     DecodeWorker *m_videoDecodeWorker = nullptr;
+    OutputWorker *m_audioOutputWorker = nullptr;
+    OutputWorker *m_videoOutputWorker = nullptr;
     int m_runningPlaybackWorkers = 0;
     int m_expectedPlaybackWorkers = 0;
     int m_workersReachedEnd = 0;
     quint64 m_playbackRunId = 0;
     bool m_demuxReachedEnd = false;
 };
-
-

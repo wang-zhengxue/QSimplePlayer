@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.22)
+﻿cmake_minimum_required(VERSION 3.22)
 
 project(QSimplePlayer VERSION 0.1.1 LANGUAGES CXX)
 
@@ -60,10 +60,12 @@ qt_add_executable(appQSimplePlayer
     src/player/audioresampler.h src/player/audioresampler.cpp
     src/player/videoscaler.h src/player/videoscaler.cpp
     src/player/ffmpegutils.h src/player/ffmpegutils.cpp
+    src/player/framequeue.h src/player/framequeue.cpp
     src/player/packetqueue.h src/player/packetqueue.cpp
     src/player/playbacksession.h
     src/player/demuxworker.h src/player/demuxworker.cpp
     src/player/decodeworker.h src/player/decodeworker.cpp
+    src/player/outputworker.h src/player/outputworker.cpp
     src/player/playercore.h src/player/playercore.cpp
     src/player/playercontroller.h src/player/playercontroller.cpp
     src/video/videoframeprovider.h src/video/videoframeprovider.cpp
@@ -127,3 +129,4 @@ install(TARGETS appQSimplePlayer
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
+

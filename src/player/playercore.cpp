@@ -1,10 +1,12 @@
-#include "playercore.h"
+﻿#include "playercore.h"
 
 #include "audiooutput.h"
 #include "audioresampler.h"
 #include "decodeworker.h"
 #include "demuxworker.h"
 #include "ffmpegutils.h"
+#include "framequeue.h"
+#include "outputworker.h"
 #include "packetqueue.h"
 #include "playbacksession.h"
 #include "videoscaler.h"
@@ -19,20 +21,17 @@
 
 #include <algorithm>
 
-
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
-#include <libavutil/imgutils.h>
 }
 
 namespace
 {
-constexpr AVPixelFormat kTargetVideoPixelFormat = AV_PIX_FMT_RGB24;
-constexpr AVSampleFormat kTargetAudioSampleFormat = AV_SAMPLE_FMT_S16;
 constexpr bool kDecodeAudioForTest = true;
 }
+
 PlayerCore::PlayerCore(QObject *parent)
     : QObject(parent)
 {
@@ -149,6 +148,8 @@ bool PlayerCore::prepareSession(const QUrl &url, QString *errorMessage)
     m_session = new PlaybackSession;
     m_session->audioPacketQueue = new PacketQueue;
     m_session->videoPacketQueue = new PacketQueue;
+    m_session->audioFrameQueue = new FrameQueue(48);
+    m_session->videoFrameQueue = new FrameQueue(24);
 
     m_session->sourcePath = url.isLocalFile() ? url.toLocalFile() : url.toString();
     const QByteArray inputPath = url.isLocalFile()
@@ -234,14 +235,14 @@ bool PlayerCore::prepareSession(const QUrl &url, QString *errorMessage)
         return false;
     }
     if (m_session->videoCodecContext) {
-        // 视频链路准备 RGB 输出转换器，后续每帧解码后可直接转成 QImage。
+        // 视频链路准备 RGB 输出转换器，后续每帧显示时统一通过 VideoScaler 转成 QImage。
         m_session->videoScaler = new VideoScaler;
         if (!m_session->videoScaler->open(m_session->videoCodecContext, errorMessage)) {
             return false;
         }
     }
     if (m_session->audioCodecContext) {
-        // 音频链路统一转为 16-bit PCM，便于直接交给系统音频输出。
+        // 音频链路统一转为 16-bit PCM，便于最终输出线程直接交给系统音频设备。
         const int targetChannels = m_session->audioCodecContext->ch_layout.nb_channels > 0
             ? m_session->audioCodecContext->ch_layout.nb_channels
             : 2;
@@ -265,7 +266,7 @@ void PlayerCore::closeSession()
         return;
     }
 
-    // 释放顺序尽量遵循“先外设/句柄，再 FFmpeg 对象，再会话壳体”，避免悬垂引用。
+    // 释放顺序尽量遵循“先外设/句柄，再队列，再 FFmpeg 对象，再会话壳体”，避免悬垂引用。
     if (m_session->audioOutput) {
         m_session->audioOutput->close();
         delete m_session->audioOutput;
@@ -275,6 +276,10 @@ void PlayerCore::closeSession()
     m_session->audioPacketQueue = nullptr;
     delete m_session->videoPacketQueue;
     m_session->videoPacketQueue = nullptr;
+    delete m_session->audioFrameQueue;
+    m_session->audioFrameQueue = nullptr;
+    delete m_session->videoFrameQueue;
+    m_session->videoFrameQueue = nullptr;
     if (m_session->videoScaler) {
         m_session->videoScaler->close();
         delete m_session->videoScaler;
@@ -317,6 +322,12 @@ void PlayerCore::stopPlaybackThread()
     if (m_session->videoPacketQueue) {
         m_session->videoPacketQueue->abort();
     }
+    if (m_session->audioFrameQueue) {
+        m_session->audioFrameQueue->abort();
+    }
+    if (m_session->videoFrameQueue) {
+        m_session->videoFrameQueue->abort();
+    }
 
     auto stopThread = [](QThread *&thread) {
         if (!thread) {
@@ -331,10 +342,14 @@ void PlayerCore::stopPlaybackThread()
     stopThread(m_demuxThread);
     stopThread(m_audioDecodeThread);
     stopThread(m_videoDecodeThread);
+    stopThread(m_audioOutputThread);
+    stopThread(m_videoOutputThread);
 
     m_demuxWorker = nullptr;
     m_audioDecodeWorker = nullptr;
     m_videoDecodeWorker = nullptr;
+    m_audioOutputWorker = nullptr;
+    m_videoOutputWorker = nullptr;
     m_runningPlaybackWorkers = 0;
     m_expectedPlaybackWorkers = 0;
     m_workersReachedEnd = 0;
@@ -344,7 +359,7 @@ void PlayerCore::stopPlaybackThread()
 
 void PlayerCore::startPlaybackThread()
 {
-    if (!m_session || m_demuxThread || m_audioDecodeThread || m_videoDecodeThread) {
+    if (!m_session || m_demuxThread || m_audioDecodeThread || m_videoDecodeThread || m_audioOutputThread || m_videoOutputThread) {
         return;
     }
 
@@ -364,6 +379,14 @@ void PlayerCore::startPlaybackThread()
     if (m_session->videoPacketQueue) {
         delete m_session->videoPacketQueue;
         m_session->videoPacketQueue = new PacketQueue;
+    }
+    if (m_session->audioFrameQueue) {
+        delete m_session->audioFrameQueue;
+        m_session->audioFrameQueue = new FrameQueue(48);
+    }
+    if (m_session->videoFrameQueue) {
+        delete m_session->videoFrameQueue;
+        m_session->videoFrameQueue = new FrameQueue(24);
     }
 
     const quint64 playbackRunId = m_playbackRunId;
@@ -426,7 +449,7 @@ void PlayerCore::startPlaybackThread()
 
     if (m_session->audioCodecContext && m_session->audioStreamIndex >= 0) {
         m_audioDecodeThread = new QThread(this);
-        m_audioDecodeWorker = new DecodeWorker(this, m_session, m_videoFrameProvider, DecodeWorker::StreamType::Audio);
+        m_audioDecodeWorker = new DecodeWorker(m_session, DecodeWorker::StreamType::Audio);
         m_audioDecodeWorker->moveToThread(m_audioDecodeThread);
         ++m_runningPlaybackWorkers;
         ++m_expectedPlaybackWorkers;
@@ -443,11 +466,30 @@ void PlayerCore::startPlaybackThread()
             m_audioDecodeThread = nullptr;
             m_audioDecodeWorker = nullptr;
         });
+
+        m_audioOutputThread = new QThread(this);
+        m_audioOutputWorker = new OutputWorker(this, m_session, m_videoFrameProvider, OutputWorker::StreamType::Audio);
+        m_audioOutputWorker->moveToThread(m_audioOutputThread);
+        ++m_runningPlaybackWorkers;
+        ++m_expectedPlaybackWorkers;
+        connect(m_audioOutputThread, &QThread::started, m_audioOutputWorker, [this, handleWorkerFinished]() {
+            m_audioOutputWorker->run();
+            const bool reachedEnd = m_audioOutputWorker->reachedEnd();
+            QMetaObject::invokeMethod(this, [this, handleWorkerFinished, reachedEnd]() {
+                handleWorkerFinished(m_audioOutputThread, reachedEnd);
+            }, Qt::QueuedConnection);
+        });
+        connect(m_audioOutputThread, &QThread::finished, m_audioOutputWorker, &QObject::deleteLater);
+        connect(m_audioOutputThread, &QThread::finished, m_audioOutputThread, &QObject::deleteLater);
+        connect(m_audioOutputThread, &QThread::finished, this, [this]() {
+            m_audioOutputThread = nullptr;
+            m_audioOutputWorker = nullptr;
+        });
     }
 
     if (m_session->videoCodecContext && m_session->videoStreamIndex >= 0) {
         m_videoDecodeThread = new QThread(this);
-        m_videoDecodeWorker = new DecodeWorker(this, m_session, m_videoFrameProvider, DecodeWorker::StreamType::Video);
+        m_videoDecodeWorker = new DecodeWorker(m_session, DecodeWorker::StreamType::Video);
         m_videoDecodeWorker->moveToThread(m_videoDecodeThread);
         ++m_runningPlaybackWorkers;
         ++m_expectedPlaybackWorkers;
@@ -464,14 +506,39 @@ void PlayerCore::startPlaybackThread()
             m_videoDecodeThread = nullptr;
             m_videoDecodeWorker = nullptr;
         });
+
+        m_videoOutputThread = new QThread(this);
+        m_videoOutputWorker = new OutputWorker(this, m_session, m_videoFrameProvider, OutputWorker::StreamType::Video);
+        m_videoOutputWorker->moveToThread(m_videoOutputThread);
+        ++m_runningPlaybackWorkers;
+        ++m_expectedPlaybackWorkers;
+        connect(m_videoOutputThread, &QThread::started, m_videoOutputWorker, [this, handleWorkerFinished]() {
+            m_videoOutputWorker->run();
+            const bool reachedEnd = m_videoOutputWorker->reachedEnd();
+            QMetaObject::invokeMethod(this, [this, handleWorkerFinished, reachedEnd]() {
+                handleWorkerFinished(m_videoOutputThread, reachedEnd);
+            }, Qt::QueuedConnection);
+        });
+        connect(m_videoOutputThread, &QThread::finished, m_videoOutputWorker, &QObject::deleteLater);
+        connect(m_videoOutputThread, &QThread::finished, m_videoOutputThread, &QObject::deleteLater);
+        connect(m_videoOutputThread, &QThread::finished, this, [this]() {
+            m_videoOutputThread = nullptr;
+            m_videoOutputWorker = nullptr;
+        });
     }
 
     m_demuxThread->start();
     if (m_audioDecodeThread) {
         m_audioDecodeThread->start();
     }
+    if (m_audioOutputThread) {
+        m_audioOutputThread->start();
+    }
     if (m_videoDecodeThread) {
         m_videoDecodeThread->start();
+    }
+    if (m_videoOutputThread) {
+        m_videoOutputThread->start();
     }
 }
 
@@ -592,8 +659,8 @@ void PlayerCore::play()
         return;
     }
 
-    if (m_demuxThread || m_audioDecodeThread || m_videoDecodeThread) {
-        // 已有线程时说明当前只是暂停恢复，不必重建解码线程。
+    if (m_demuxThread || m_audioDecodeThread || m_videoDecodeThread || m_audioOutputThread || m_videoOutputThread) {
+        // 已有后台线程时说明当前只是暂停恢复，不必重建解码/输出线程。
         m_session->pauseRequested = false;
     } else {
         startPlaybackThread();
@@ -820,29 +887,3 @@ void PlayerCore::setStatusText(const QString &statusText)
     m_statusText = statusText;
     emit statusTextChanged();
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

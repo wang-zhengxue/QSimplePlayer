@@ -1,13 +1,9 @@
-#pragma once
+﻿#pragma once
 
-#include <QByteArray>
-#include <QElapsedTimer>
 #include <QObject>
-#include <QPointer>
 
-class PlayerCore;
-class VideoFrameProvider;
 class PacketQueue;
+class FrameQueue;
 struct PlaybackSession;
 struct AVCodecContext;
 struct AVFrame;
@@ -23,10 +19,7 @@ public:
         Video
     };
 
-    explicit DecodeWorker(PlayerCore *playerCore,
-                          PlaybackSession *session,
-                          VideoFrameProvider *videoFrameProvider,
-                          StreamType streamType);
+    explicit DecodeWorker(PlaybackSession *session, StreamType streamType);
 
     void run();
     bool reachedEnd() const;
@@ -36,30 +29,14 @@ private:
     AVCodecContext *codecContext() const;
     AVStream *stream() const;
     PacketQueue *packetQueue() const;
+    FrameQueue *frameQueue() const;
     bool receiveDecodedFrames(bool draining, bool *decoderExhausted = nullptr);
     bool drainDecoder();
-    bool handleDecodedFrame(AVFrame *frame);
-    void resetPlaybackClock();
-    qint64 playbackElapsedMs();
-    void updatePauseAccounting();
-    bool waitForVideoPresentation(double ptsSeconds);
-    void presentVideoFrame(const AVFrame *frame);
-    bool playAudioFrame(AVFrame *frame, qint64 ptsMs);
+    bool handleDecodedFrame(const AVFrame *frame);
 
-    QPointer<PlayerCore> m_playerCore;
     PlaybackSession *m_session = nullptr;
-    VideoFrameProvider *m_videoFrameProvider = nullptr;
     StreamType m_streamType = StreamType::Video;
     AVFrame *m_decodeFrame = nullptr;
-    QByteArray m_audioBuffer;
-    QElapsedTimer m_playbackClock;
     quint64 m_observedSeekSerial = 0;
-    double m_playbackClockBasePtsSeconds = -1.0;
-    qint64 m_accumulatedPausedMs = 0;
-    qint64 m_pauseStartedElapsedMs = 0;
-    bool m_pauseAccountingActive = false;
-    double m_nextVideoPtsSeconds = 0.0;
     bool m_reachedEnd = false;
-
-    static constexpr int kMaxQueuedAudioMs = 240;
 };

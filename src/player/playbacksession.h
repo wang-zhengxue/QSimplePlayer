@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <QByteArray>
 #include <QString>
@@ -7,12 +7,12 @@
 
 class AudioOutput;
 class AudioResampler;
+class FrameQueue;
 class PacketQueue;
 class VideoScaler;
 
 struct AVFormatContext;
 struct AVCodecContext;
-
 
 struct PlaybackSession
 {
@@ -32,6 +32,8 @@ struct PlaybackSession
     std::atomic<qint64> audioClockMs = -1;
     PacketQueue *audioPacketQueue = nullptr;
     PacketQueue *videoPacketQueue = nullptr;
+    FrameQueue *audioFrameQueue = nullptr;
+    FrameQueue *videoFrameQueue = nullptr;
 
     AudioOutput *audioOutput = nullptr;
     AudioResampler *audioResampler = nullptr;
