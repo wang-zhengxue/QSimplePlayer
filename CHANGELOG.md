@@ -1,23 +1,34 @@
-# QSimplePlayer 更新日志
+﻿# QSimplePlayer 更新日志
 
 本文档记录 QSimplePlayer 项目的所有重要变更。
 
-格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
-版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
-
 ## [Unreleased]
 
+## [0.1.2] - 2026-06-25
+
 ### Added
-- 为播放器新增 `VideoFrameProvider`，通过 `QQuickImageProvider` 向 QML 提供 FFmpeg 解码后的视频帧
+- 新增 `DemuxWorker`、`DecodeWorker` 与 `OutputWorker`，将播放主链路拆分为 demux、解码与输出协作模型
+- 新增 `PacketQueue` 与 `FrameQueue`，分别承接数据包流转与解码帧流转，支持 flush、finished 与 abort 等控制语义
+- 新增 `PlaybackSession` 会话级资源容器，用于集中管理播放轮次中的 FFmpeg 上下文、队列与平台输出对象
+- 新增 `AudioOutput`，统一封装 Windows `waveOut` 音频设备打开、缓冲提交、回收与 reset 逻辑
+- 新增 `AudioResampler`，统一封装音频重采样上下文、输出声道格式与采样转换流程
+- 新增 `VideoScaler`，统一封装视频帧像素格式转换与缩放逻辑
+- 新增 `VideoFrameItem`，通过自定义 `QQuickItem` 与 `QSGTexture` 渲染视频帧，作为更贴近 Qt Quick Scene Graph 的显示承载层
+- 保留 `VideoFrameProvider` 作为当前视频帧共享与过渡接线层，同时继续支持 `QQuickImageProvider` 能力
 - 为项目新增 `swscale`、`swresample` 与 `winmm` 相关构建链接与运行时依赖复制配置
 
 ### Changed
-- `PlayerCore` 从仅维护状态的原型实现扩展为真实播放核心，支持 FFmpeg 解封装、音视频解码、视频格式转换与音频重采样
+- `PlayerCore` 从仅维护状态的原型实现继续演进为真实播放核心，支持 FFmpeg 解封装、音视频解码、视频格式转换、音频重采样与线程化输出调度
 - `PlayerCore::openFileUrl()` 由模拟媒体加载改为真实读取媒体信息，并打印封装格式、时长、码率与流信息
-- `PlayerController` 与 `main.cpp` 补充视频帧提供器接线，将视频帧刷新状态暴露给 QML
-- `PlayerPage.qml` 将中央预览占位区替换为实际视频画面显示区域，并保留空态提示与媒体状态栏
+- 播放线程模型从早期串行 worker 演进为 demux / 音频解码 / 视频解码 / 音频输出 / 视频输出分工更清晰的多线程结构
+- seek、stop、flush 与播放结束回收流程改为围绕队列和工作线程协作推进，降低音频阻塞直接拖慢视频处理链路的风险
+- 播放时钟策略调整为优先参考音频流时钟，减少音视频同步漂移
+- 播放结束回调补充运行代次保护，避免过期线程回调污染当前播放轮次状态
+- `playercore.cpp` 内原先堆叠的内部类与 FFmpeg 处理逻辑已经拆分到 `src/media/` 与 `src/platform/`，目录结构与模块边界更清晰
+- `main.cpp` 与 `PlayerController` 补充视频帧提供器接线，并向 QML 同时暴露 `playerController` 与 `videoFrameProvider`
+- `PlayerPage.qml` 将中央预览区从静态占位和纯图片式展示继续升级为 `VideoFrameItem` 驱动的视频渲染区域，同时保留空态提示与媒体状态栏
 - 项目播放链路调整为 `Qt Quick + QML + FFmpeg` 原生实现，未使用 `Qt Multimedia` 播放模块
-- Windows 平台下新增基于 `waveOut` 的基础音频输出能力
+- Windows 平台下的音频输出从直接耦合播放逻辑改为由独立 `AudioOutput` 中间层统一承接
 
 ## [0.1.1] - 2026-06-18
 
@@ -54,7 +65,3 @@
 - 重构项目结构，新增 `PlayerPage.qml` 页面组件
 - 实现 `PlayerController` C++ 空壳类，为播放器控制接口做准备
 - 添加 `docs/architecture.md` 架构设计文档
-
-[Unreleased]: https://github.com/your-repo/QSimplePlayer/compare/v0.1.1...HEAD
-[0.1.1]: https://github.com/your-repo/QSimplePlayer/releases/tag/v0.1.1
-[0.1.0]: https://github.com/your-repo/QSimplePlayer/releases/tag/v0.1.0

@@ -62,14 +62,15 @@ bool VideoFrameItem::hasFrame() const
 
 QSGNode *VideoFrameItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
 {
+    auto *node = static_cast<QSGSimpleTextureNode *>(oldNode);
     if (!window()) {
-        delete oldNode;
+        if(node != nullptr) delete node;
         return nullptr;
     }
 
     const QSize itemSize = boundingRect().size().toSize();
     if (itemSize.width() <= 0 || itemSize.height() <= 0) {
-        delete oldNode;
+        if(node != nullptr) delete node;
         return nullptr;
     }
 
@@ -77,16 +78,21 @@ QSGNode *VideoFrameItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
     const QImage displayImage = buildDisplayImage(itemSize, devicePixelRatio);
     QSGTexture *texture = window()->createTextureFromImage(displayImage, QQuickWindow::TextureCanUseAtlas);
     if (!texture) {
-        delete oldNode;
+        if(node != nullptr) delete node;
         return nullptr;
     }
 
     // 这里直接重建纹理节点，避免在场景图线程里一边复用节点、一边手动释放旧纹理，
     // 把 setTexture() 推进悬空指针或重复释放路径。
-    delete oldNode;
-    auto *node = new QSGSimpleTextureNode;
-    node->setOwnsTexture(true);
+    if(node == nullptr) {
+        node = new QSGSimpleTextureNode;
+    }
+    if(node == nullptr) {
+        qCritical() << "[VideoFrameItem::updatePaintNode] node == nullptr, create node fail!";
+        return nullptr;
+    }
     node->setTexture(texture);
+    node->setOwnsTexture(true);
     node->setRect(boundingRect());
     return node;
 }

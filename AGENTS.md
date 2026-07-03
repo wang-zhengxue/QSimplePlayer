@@ -20,6 +20,13 @@ All team communication and review discussion should be in Chinese. Code comments
 
 Prefer Qt framework facilities over native C++ or platform APIs whenever a Qt solution is available. For example, use `QThread`, Qt containers, Qt I/O, and Qt synchronization/event mechanisms before reaching for `std::thread`, raw STL concurrency primitives, or Win32-specific helpers. Only fall back to native or platform APIs when Qt does not provide a suitable option or when the lower-level dependency is essential to the playback pipeline.
 
+## Documentation
+- development-log.md开发实现顺序从上往下是从新到旧
+
+## Commenting Guidelines
+- 注释详细
+- 使用中文注释
+
 ## Testing Guidelines
 
 There is no dedicated automated test suite yet. For now, validate changes by building successfully and manually checking key flows: opening a media file, reading metadata, playlist switching, and QML state updates. When adding tests later, prefer Qt Test-based unit tests under a new `tests/` directory and name files like `tst_playercore.cpp`.

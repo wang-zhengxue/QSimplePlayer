@@ -96,13 +96,15 @@ bool AudioResampler::convert(AVFrame *frame, QByteArray *outputBuffer, int *conv
         setError(errorMessage, QStringLiteral("音频重采样输入无效"));
         return false;
     }
-
+    // 计算每个通道重采样后采样点数
     const int outputSamples = av_rescale_rnd(
+        // 获取重采样上下文中缓存的延迟采样数（由于重采样是异步的，内部可能积压未输出的数据）
+        // 参数 frame->sample_rate 用于将延迟值折算到输入采样率的时间基准
         swr_get_delay(m_swrContext, frame->sample_rate) + frame->nb_samples,
         kTargetAudioSampleRate,
         frame->sample_rate,
         AV_ROUND_UP);
-
+    // 根据声道数、采样数、采样格式计算所需的字节数
     const int outputBytes = av_samples_get_buffer_size(
         nullptr,
         m_targetChannels,

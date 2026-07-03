@@ -15,8 +15,6 @@ int main(int argc, char *argv[])
     QGuiApplication app(argc, argv);
     // PlayerState 会跨越 C++/QML 边界和 queued connection 传递，先注册元类型更稳妥。
     qRegisterMetaType<PlayerTypes::PlayerState>("PlayerTypes::PlayerState");
-    // 先显式注册自定义视频渲染项，避免仅依赖自动 QML 注册时出现类型不可见。
-    // qmlRegisterType<VideoFrameItem>("QSimplePlayer", 1, 0, "VideoFrameItem");
 
     PlayerController playerController;
     auto *videoFrameProvider = new VideoFrameProvider;
